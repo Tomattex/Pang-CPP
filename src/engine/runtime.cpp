@@ -148,6 +148,35 @@ std::vector<ScriptedKey> parse_keys(const std::string& spec) {
     return out;
 }
 
+// --frames "N,A-B/step,...": the frames --shot captures, in order.
+std::vector<int> parse_frames(const std::string& spec) {
+    std::vector<int> out;
+    size_t pos = 0;
+    while (pos < spec.size()) {
+        size_t end = spec.find(',', pos);
+        if (end == std::string::npos) end = spec.size();
+        const std::string item = spec.substr(pos, end - pos);
+        const size_t dash = item.find('-'), slash = item.find('/');
+        const int first = atoi(item);
+        const int last = dash == std::string::npos ? first : atoi(item.substr(dash + 1));
+        const int step = slash == std::string::npos ? 1 : std::max(1, atoi(item.substr(slash + 1)));
+        for (int f = first; f <= last; f += step) out.push_back(f);
+        pos = end + 1;
+    }
+    std::sort(out.begin(), out.end());
+    if (out.empty()) out.push_back(30);
+    return out;
+}
+
+// A '#' in the --shot path becomes the frame number.
+std::string shot_name(const std::string& path, int frame) {
+    const size_t hash = path.find('#');
+    if (hash == std::string::npos) return path;
+    char num[16];
+    std::snprintf(num, sizeof num, "%06d", frame);
+    return path.substr(0, hash) + num + path.substr(hash + 1);
+}
+
 }  // namespace
 
 // --- Video / timing ------------------------------------------------------------------
@@ -299,7 +328,7 @@ std::string chr(int code) {
 int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
     argv.assign(args, args + argc);
     std::string shot_path;
-    int shot_frames = 30;
+    std::vector<int> shot_frames{30};
     bool fast = false;
     std::vector<ScriptedKey> scripted;
     std::vector<ScriptedMouse> scripted_mouse;
@@ -307,7 +336,7 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
     for (size_t i = 1; i < argv.size(); ++i) {
         const bool has_value = i + 1 < argv.size();
         if (argv[i] == "--shot" && has_value) shot_path = argv[i + 1];
-        if (argv[i] == "--frames" && has_value) shot_frames = atoi(argv[i + 1]);
+        if (argv[i] == "--frames" && has_value) shot_frames = parse_frames(argv[i + 1]);
         if (argv[i] == "--keys" && has_value) scripted = parse_keys(argv[i + 1]);
         if (argv[i] == "--mouse" && has_value) scripted_mouse = parse_mouse(argv[i + 1]);
         if (argv[i] == "--seed" && has_value) g_rand_state = static_cast<uint32_t>(atoi(argv[i + 1]));
@@ -336,8 +365,9 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
         g_next_frame_ticks = last_frame_ticks + g_frame_ms;
         while (!g_exit_requested && !scheduler().empty()) {
             ++frames;
-            if (!shot_path.empty() && frames == shot_frames) render::request_screenshot(shot_path);
-            if (!shot_path.empty() && frames > shot_frames) break;
+            if (!shot_path.empty() && std::binary_search(shot_frames.begin(), shot_frames.end(), frames))
+                render::request_screenshot(shot_name(shot_path, frames));
+            if (!shot_path.empty() && frames > shot_frames.back()) break;
 
             // Like Fénix, key() sees the state copied before this frame's events
             // are read, so it lags one frame behind.

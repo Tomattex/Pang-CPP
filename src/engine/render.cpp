@@ -114,19 +114,18 @@ void update_scroll(int n) {
     s.y1 = s.y0 + r.h;
 }
 
-void draw_scroll_plane(Map& m, int x0, int y0, bool wrap_x, bool wrap_y, const Region& r) {
+// Like Fénix's gr_scroll_draw(), the plane is always tiled across the region:
+// the wrap flags only decide whether the camera position is clamped.
+void draw_scroll_plane(Map& m, int x0, int y0, const Region& r) {
     SDL_Texture* tex = m.texture(g_renderer);
     if (!tex) return;
     SDL_SetTextureAlphaMod(tex, 255);
     const int w = m.width(), h = m.height();
-    const int sx = wrap_x ? -wrap(x0, w) : -x0, sy = wrap_y ? -wrap(y0, h) : -y0;
-    for (int ty = sy; ty < r.h; ty += h) {
-        for (int tx = sx; tx < r.w; tx += w) {
+    for (int ty = -wrap(y0, h); ty < r.h; ty += h) {
+        for (int tx = -wrap(x0, w); tx < r.w; tx += w) {
             const SDL_FRect dst{float(r.x + tx), float(r.y + ty), float(w), float(h)};
             SDL_RenderTexture(g_renderer, tex, nullptr, &dst);
-            if (!wrap_x) break;
         }
-        if (!wrap_y) break;
     }
 }
 
@@ -138,9 +137,9 @@ void draw_scroll(int n) {
     SDL_SetRenderClipRect(g_renderer, &clip);
     if (Map* back = map(setup.file, setup.back)) {
         const int ratio = s.ratio ? s.ratio : 100;
-        draw_scroll_plane(*back, s.x0 * 100 / ratio, s.y0 * 100 / ratio, setup.flags & 4, setup.flags & 8, r);
+        draw_scroll_plane(*back, s.x0 * 100 / ratio, s.y0 * 100 / ratio, r);
     }
-    if (Map* fg = map(setup.file, setup.graph)) draw_scroll_plane(*fg, s.x0, s.y0, setup.flags & 1, setup.flags & 2, r);
+    if (Map* fg = map(setup.file, setup.graph)) draw_scroll_plane(*fg, s.x0, s.y0, r);
 
     std::vector<Process*> procs;
     for (const auto& up : scheduler().instances()) {

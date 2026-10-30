@@ -73,6 +73,7 @@ El juego acepta las mismas opciones que el original (`--nosound`, `--nomusic`, `
 | Opción | Efecto |
 |---|---|
 | `--shot captura.png --frames N` | guarda la pantalla del frame N y sale |
+| `--shot cap_#.png --frames 100,200-400/50` | guarda varios frames (`#` es el número de frame) y sale después del último |
 | `--keys 40:28,90:57:10` | mantiene apretada la tecla 28 (Enter) en los frames 40–45 y la 57 (espacio) en los 90–99 (`frame:código[:duración]`, códigos de Fénix) |
 | `--seed N` | semilla fija para `rand()` |
 | `--fast` | sin esperar entre frames |
