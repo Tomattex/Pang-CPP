@@ -1,0 +1,61 @@
+#pragma once
+
+union SDL_Event;
+
+namespace fx {
+
+// Fénix key codes (DOS set-1 scan codes), named as in the original language.
+inline constexpr int _esc = 1, _1 = 2, _2 = 3, _3 = 4, _4 = 5, _5 = 6, _6 = 7, _7 = 8, _8 = 9, _9 = 10, _0 = 11;
+inline constexpr int _minus = 12, _plus = 13, _backspace = 14, _tab = 15;
+inline constexpr int _q = 16, _w = 17, _e = 18, _r = 19, _t = 20, _y = 21, _u = 22, _i = 23, _o = 24, _p = 25;
+inline constexpr int _l_brachet = 26, _r_brachet = 27, _enter = 28, _control = 29;
+inline constexpr int _a = 30, _s = 31, _d = 32, _f = 33, _g = 34, _h = 35, _j = 36, _k = 37, _l = 38;
+inline constexpr int _semicolon = 39, _apostrophe = 40, _wave = 41, _l_shift = 42, _backslash = 43;
+inline constexpr int _z = 44, _x = 45, _c = 46, _v = 47, _b = 48, _n = 49, _m = 50;
+inline constexpr int _comma = 51, _point = 52, _slash = 53, _r_shift = 54, _c_asterisk = 55, _alt = 56;
+inline constexpr int _space = 57, _caps_lock = 58;
+inline constexpr int _f1 = 59, _f2 = 60, _f3 = 61, _f4 = 62, _f5 = 63, _f6 = 64, _f7 = 65, _f8 = 66, _f9 = 67,
+                     _f10 = 68;
+inline constexpr int _num_lock = 69, _scroll_lock = 70, _home = 71, _up = 72, _pgup = 73, _c_minus = 74;
+inline constexpr int _left = 75, _c_center = 76, _right = 77, _c_plus = 78, _end = 79, _down = 80, _pgdn = 81;
+inline constexpr int _ins = 82, _del = 83, _f11 = 87, _f12 = 88;
+inline constexpr int _less = 89, _equals = 90, _greater = 91, _asterisk = 92, _r_alt = 93, _r_control = 94,
+                     _l_alt = 95, _l_control = 96, _menu = 97;
+inline constexpr int _c_enter = _enter, _prn_scr = _c_asterisk, _c_home = _home, _c_up = _up, _c_pgup = _pgup,
+                     _c_left = _left, _c_right = _right, _c_end = _end, _c_down = _down, _c_pgdn = _pgdn,
+                     _c_ins = _ins, _c_del = _del;
+inline constexpr int kKeyCount = 128;
+
+// Last key pressed (Fénix globals). The game clears them itself after reading.
+inline int scan_code = 0;
+inline int ascii = 0;
+
+struct MouseState {
+    int x = 0, y = 0;
+    int z = -512;
+    int graph = 0, file = 0;
+    int angle = 0, size = 100, flags = 0, region = 0;
+    bool left = false, right = false, middle = false;
+};
+inline MouseState mouse;
+
+bool key(int code);
+
+// Joystick 0: axis 0 = X, 1 = Y, raw SDL range [-32768, 32767].
+int get_joy_position(int axis);
+bool get_joy_button(int button);
+
+namespace input {
+void init();
+void shutdown();
+// Per frame: update(), then handle_event() for every pending event, then finish().
+void update();
+void handle_event(const SDL_Event& e);
+void finish();
+// Scripted input for automated runs: hold `code` down this frame / set the
+// mouse position and buttons (bit 0 left, 1 right, 2 middle).
+void press(int code);
+void move_mouse(int x, int y, int buttons);
+}  // namespace input
+
+}  // namespace fx

@@ -1,0 +1,28 @@
+# The game: the translated Fénix processes.
+
+if(MSVC)
+    # MSVC 2019 (14.29) miscompiles exception handling in large C++20 coroutines
+    # when optimising: the exception the runtime throws to stop a process that
+    # was just killed (fx::ProcessKilled) escapes the coroutine and ends the
+    # program (it happened in tour_mode() when inicio() kills it). The game
+    # logic is light, so it is built without optimisations; the runtime keeps them.
+    foreach(config RELEASE RELWITHDEBINFO MINSIZEREL)
+        string(REGEX REPLACE "/O[12xs]" "/Od" CMAKE_CXX_FLAGS_${config} "${CMAKE_CXX_FLAGS_${config}}")
+        string(REGEX REPLACE "/Ob[12]" "/Ob0" CMAKE_CXX_FLAGS_${config} "${CMAKE_CXX_FLAGS_${config}}")
+    endforeach()
+endif()
+
+file(GLOB_RECURSE GAME_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
+add_executable(pixpang WIN32 ${GAME_SOURCES})
+target_link_libraries(pixpang PRIVATE fxrt)
+if(MSVC)
+    # Processes are big coroutines with many locals. The translated code keeps
+    # Fénix's idioms on purpose (constant conditions, locals shadowing globals,
+    # implicit int -> byte truncation, bool/int mixes, code after an
+    # IF(classic==0) RETURN), so those warnings are off.
+    target_compile_options(pixpang PRIVATE /bigobj
+        /wd4127 /wd4244 /wd4245 /wd4267 /wd4389 /wd4018 /wd4456 /wd4457 /wd4458 /wd4459 /wd4702 /wd4805 /wd4706)
+    # The map file turns the offsets printed after a crash into function names
+    # (tools/resolve_crash.py).
+    target_link_options(pixpang PRIVATE /MAP)
+endif()

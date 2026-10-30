@@ -1,0 +1,419 @@
+#include "engine/runtime.hpp"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <ctime>
+#include <exception>
+#include <vector>
+
+#include "engine/audio.hpp"
+#include "engine/crash.hpp"
+#include "engine/font.hpp"
+#include "engine/graphics.hpp"
+#include "engine/input.hpp"
+#include "engine/process.hpp"
+#include "engine/render.hpp"
+
+namespace fx {
+
+namespace {
+
+constexpr double kPi = 3.14159265358979323846;
+
+bool g_exit_requested = false;
+int g_exit_code = 0;
+
+// Frame pacing, in whole milliseconds like Fénix (set_fps(60) gives 16 ms).
+int g_frame_ms = 40;
+int g_max_jump = 2;
+uint64_t g_next_frame_ticks = 0;
+int g_current_jump = 0;
+
+// msvcrt.dll's rand(): RAND_MAX = 32767.
+uint32_t g_rand_state = 1;
+int crt_rand() {
+    g_rand_state = g_rand_state * 214013u + 2531011u;
+    return static_cast<int>((g_rand_state >> 16) & 0x7fff);
+}
+
+// --- Fixed-point trigonometry used by advance() (Fénix's fmath.h) ---
+using fixed = int32_t;
+constexpr int kFixedPrec = 12;
+
+fixed ftofix(double x) {
+    if (x > (1 << (31 - kFixedPrec))) return 0x7fffffff;
+    if (x < -(1 << (31 - kFixedPrec))) return -0x7fffffff;
+    return static_cast<fixed>(x * (1 << kFixedPrec) + (x < 0 ? -0.5 : 0.5));
+}
+float fixtof(fixed x) { return static_cast<float>(x) / (1 << kFixedPrec); }
+fixed itofix(int x) { return x << kFixedPrec; }
+int fixtoi(fixed x) { return x >> kFixedPrec; }
+fixed fmul(fixed x, fixed y) { return ftofix(fixtof(x) * fixtof(y)); }
+
+const std::vector<fixed>& cos_table() {
+    static const std::vector<fixed> table = [] {
+        std::vector<fixed> t(90001);
+        for (int i = 0; i <= 90000; ++i) t[i] = ftofix(std::cos(i * kPi / 180000.0));
+        return t;
+    }();
+    return table;
+}
+
+fixed fcos(int x) {
+    const auto& t = cos_table();
+    if (x < 0) x = -x;
+    if (x > 360000) x %= 360000;
+    if (x > 270000) return t[360000 - x];
+    if (x > 180000) return -t[x - 180000];
+    if (x > 90000) return -t[180000 - x];
+    if (t[90000 - x] == 4096 || t[90000 - x] == -4096) return 0;
+    return t[x];
+}
+
+fixed fsin(int x) {
+    const auto& t = cos_table();
+    if (x < 0) return -fsin(-x);
+    if (x > 360000) x %= 360000;
+    if (x > 270000) return -t[x - 270000];
+    if (x > 180000) return -t[270000 - x];
+    if (x > 90000) return t[x - 90000];
+    if (t[x] == 4096 || t[x] == -4096) return 0;
+    return t[90000 - x];
+}
+
+// Automated runs (--shot) must never stop on a dialog.
+bool g_automated = false;
+
+void show_fatal(const char* what) {
+    SDL_Log("Error fatal: %s", what);
+    std::fprintf(stderr, "Error fatal: %s\n", what);
+    if (!g_automated) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "PiX Pang", what, render::window());
+}
+
+// --keys "frame:code[:frames],..." : scripted key presses for automated runs.
+struct ScriptedKey {
+    int frame, code, frames;
+};
+
+// --mouse "frame:x:y[:buttons[:frames]],...": move the pointer there and hold
+// the buttons (1 left, 2 right, 4 middle) for a few frames.
+struct ScriptedMouse {
+    int frame, x, y, buttons, frames;
+};
+
+std::vector<int> split_ints(const std::string& item) {
+    std::vector<int> v;
+    size_t pos = 0;
+    while (pos <= item.size()) {
+        size_t end = item.find(':', pos);
+        if (end == std::string::npos) end = item.size();
+        v.push_back(atoi(item.substr(pos, end - pos)));
+        pos = end + 1;
+    }
+    return v;
+}
+
+std::vector<ScriptedMouse> parse_mouse(const std::string& spec) {
+    std::vector<ScriptedMouse> out;
+    size_t pos = 0;
+    while (pos < spec.size()) {
+        size_t end = spec.find(',', pos);
+        if (end == std::string::npos) end = spec.size();
+        const std::vector<int> v = split_ints(spec.substr(pos, end - pos));
+        if (v.size() >= 3) out.push_back({v[0], v[1], v[2], v.size() > 3 ? v[3] : 0, v.size() > 4 ? v[4] : 6});
+        pos = end + 1;
+    }
+    return out;
+}
+
+std::vector<ScriptedKey> parse_keys(const std::string& spec) {
+    std::vector<ScriptedKey> out;
+    size_t pos = 0;
+    while (pos < spec.size()) {
+        size_t end = spec.find(',', pos);
+        if (end == std::string::npos) end = spec.size();
+        const std::string item = spec.substr(pos, end - pos);
+        const size_t c1 = item.find(':');
+        if (c1 != std::string::npos) {
+            const size_t c2 = item.find(':', c1 + 1);
+            ScriptedKey k{atoi(item.substr(0, c1)), atoi(item.substr(c1 + 1, c2 == std::string::npos ? std::string::npos : c2 - c1 - 1)), 6};
+            if (c2 != std::string::npos) k.frames = atoi(item.substr(c2 + 1));
+            out.push_back(k);
+        }
+        pos = end + 1;
+    }
+    return out;
+}
+
+}  // namespace
+
+// --- Video / timing ------------------------------------------------------------------
+
+void set_mode(int width, int height, int /*depth*/) {
+    if (width != render::width() || height != render::height())
+        SDL_SetRenderLogicalPresentation(render::renderer(), width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX);
+    render::set_fullscreen(full_screen);
+}
+
+void set_mode(int mode) { set_mode(mode / 10000, mode % 10000); }
+
+void set_fps(int frames_per_second, int max_skip) {
+    g_frame_ms = frames_per_second ? 1000 / frames_per_second : 1;
+    g_max_jump = max_skip;
+    g_next_frame_ticks = SDL_GetTicks() + g_frame_ms;
+}
+
+void set_title(std::string_view title) { render::set_title(std::string(title).c_str()); }
+
+void set_icon(int file, int graph) {
+    Map* m = map(file, graph);
+    if (!m || !render::window()) return;
+    SDL_Surface* s = SDL_CreateSurfaceFrom(m->width(), m->height(), SDL_PIXELFORMAT_ARGB8888, m->pixels(), m->width() * 4);
+    if (!s) return;
+    SDL_SetWindowIcon(render::window(), s);
+    SDL_DestroySurface(s);
+}
+
+void select_joy(int /*n*/) {}
+
+void say(std::string_view text) { SDL_Log("%.*s", static_cast<int>(text.size()), text.data()); }
+
+int time() { return static_cast<int>(std::time(nullptr)); }
+
+std::string ftime(std::string_view format, int t) {
+    const std::time_t tt = t;
+    std::tm tm{};
+    localtime_s(&tm, &tt);
+    char buf[256];
+    const size_t n = std::strftime(buf, sizeof buf, std::string(format).c_str(), &tm);
+    return std::string(buf, n);
+}
+
+void exit(std::string_view message, int code) {
+    if (!message.empty()) SDL_Log("%.*s", static_cast<int>(message.size()), message.data());
+    g_exit_requested = true;
+    g_exit_code = code;
+    if (scheduler().current()) throw ProcessKilled{};
+}
+
+void exit(int /*message*/, int code) { exit(std::string_view{}, code); }
+
+bool exit_requested() { return g_exit_requested; }
+
+// --- Maths ---------------------------------------------------------------------------
+
+int rand(int min, int max) {
+    return min + static_cast<int>((static_cast<double>(max - min + 1) * crt_rand()) / (32767 + 1.0));
+}
+
+void rand_seed(unsigned seed) { g_rand_state = seed; }
+
+int get_distx(int angle, int dist) { return static_cast<int>(dist * std::cos(angle * kPi / 180000.0)); }
+int get_disty(int angle, int dist) { return static_cast<int>(dist * -std::sin(angle * kPi / 180000.0)); }
+
+// Can return negative angles (-90000..270000), as Fénix does.
+int fget_angle(int x1, int y1, int x2, int y2) {
+    const double dx = x2 - x1, dy = y2 - y1;
+    if (dx == 0) return dy > 0 ? 270000 : 90000;
+    const int angle = static_cast<int>(std::atan(dy / dx) * 180000.0 / kPi);
+    return dx > 0 ? -angle : -angle + 180000;
+}
+
+int fget_dist(int x1, int y1, int x2, int y2) {
+    const double dx = x2 - x1, dy = y2 - y1;
+    return static_cast<int>(std::sqrt(dx * dx + dy * dy));
+}
+
+// Coordinates are divided by each process's resolution; the result is scaled
+// back by the caller's.
+int get_dist(int id) {
+    const Process* a = scheduler().current();
+    const Process* b = scheduler().find_instance(id);
+    if (!a || !b) return 0;
+    const int ax = a->resolution ? a->x / a->resolution : a->x, ay = a->resolution ? a->y / a->resolution : a->y;
+    const int bx = b->resolution ? b->x / b->resolution : b->x, by = b->resolution ? b->y / b->resolution : b->y;
+    const int d = fget_dist(ax, ay, bx, by);
+    return a->resolution ? d * a->resolution : d;
+}
+
+int get_angle(int id) {
+    const Process* a = scheduler().current();
+    const Process* b = scheduler().find_instance(id);
+    return a && b ? fget_angle(a->x, a->y, b->x, b->y) : 0;
+}
+
+void advance(int dist) {
+    if (Process* me = scheduler().current()) {
+        me->x += fixtoi(fmul(fcos(me->angle), itofix(dist)));
+        me->y -= fixtoi(fmul(fsin(me->angle), itofix(dist)));
+    }
+}
+
+// --- Strings -------------------------------------------------------------------------
+
+std::string itoa(int v) { return std::to_string(v); }
+
+int atoi(std::string_view s) {
+    size_t i = 0;
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
+    bool neg = false;
+    if (i < s.size() && (s[i] == '-' || s[i] == '+')) neg = s[i++] == '-';
+    long long v = 0;
+    while (i < s.size() && s[i] >= '0' && s[i] <= '9') v = v * 10 + (s[i++] - '0');
+    return static_cast<int>(neg ? -v : v);
+}
+
+std::string substr(std::string_view s, int start, int count) {
+    // Works on characters, not bytes, so UTF-8 text is never cut in half.
+    std::vector<size_t> starts;
+    for (size_t i = 0; i < s.size();) {
+        starts.push_back(i);
+        next_code_point(s, i);
+    }
+    const int len = static_cast<int>(starts.size());
+    if (start < 0) start = std::max(0, len + start);
+    if (count < 0) count = len + count + 1 - start;
+    if (start >= len || count <= 0) return {};
+    const int end = std::min(len, start + count);
+    const size_t b = starts[start], e = end < len ? starts[end] : s.size();
+    return std::string(s.substr(b, e - b));
+}
+
+std::string chr(int code) {
+    std::string out;
+    code &= 0xff;
+    if (code < 0x80) {
+        out.push_back(static_cast<char>(code));
+    } else {
+        out.push_back(static_cast<char>(0xc0 | (code >> 6)));
+        out.push_back(static_cast<char>(0x80 | (code & 0x3f)));
+    }
+    return out;
+}
+
+// --- Main loop -----------------------------------------------------------------------
+
+int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
+    argv.assign(args, args + argc);
+    std::string shot_path;
+    int shot_frames = 30;
+    bool fast = false;
+    std::vector<ScriptedKey> scripted;
+    std::vector<ScriptedMouse> scripted_mouse;
+    g_rand_state = static_cast<uint32_t>(std::time(nullptr));
+    for (size_t i = 1; i < argv.size(); ++i) {
+        const bool has_value = i + 1 < argv.size();
+        if (argv[i] == "--shot" && has_value) shot_path = argv[i + 1];
+        if (argv[i] == "--frames" && has_value) shot_frames = atoi(argv[i + 1]);
+        if (argv[i] == "--keys" && has_value) scripted = parse_keys(argv[i + 1]);
+        if (argv[i] == "--mouse" && has_value) scripted_mouse = parse_mouse(argv[i + 1]);
+        if (argv[i] == "--seed" && has_value) g_rand_state = static_cast<uint32_t>(atoi(argv[i + 1]));
+        if (argv[i] == "--fast") fast = true;
+    }
+
+    g_automated = !shot_path.empty();
+    install_crash_handler(show_fatal);
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD)) {
+        SDL_Log("SDL_Init: %s", SDL_GetError());
+        return 1;
+    }
+    if (!render::init(options.title.c_str(), options.width, options.height, full_screen)) return 1;
+    input::init();
+    audio::init();
+    SDL_StartTextInput(render::window());
+
+    int exit_code = 0;
+    try {
+        boot();
+
+        uint64_t last_frame_ticks = SDL_GetTicks();
+        int timer_advance = 0;  // ms not yet added to timer[]
+        int drawn = 0, frames = 0;
+        uint64_t fps_window_start = last_frame_ticks;
+        g_next_frame_ticks = last_frame_ticks + g_frame_ms;
+        while (!g_exit_requested && !scheduler().empty()) {
+            ++frames;
+            if (!shot_path.empty() && frames == shot_frames) render::request_screenshot(shot_path);
+            if (!shot_path.empty() && frames > shot_frames) break;
+
+            // Like Fénix, key() sees the state copied before this frame's events
+            // are read, so it lags one frame behind.
+            input::update();
+            for (const ScriptedKey& k : scripted)
+                if (frames >= k.frame && frames < k.frame + k.frames) input::press(k.code);
+            SDL_Event e;
+            while (SDL_PollEvent(&e)) {
+                if (e.type == SDL_EVENT_QUIT) g_exit_requested = true;
+                input::handle_event(e);
+            }
+            for (const ScriptedMouse& m : scripted_mouse) {
+                if (frames == m.frame) input::move_mouse(m.x, m.y, m.buttons);
+                if (m.buttons && frames == m.frame + m.frames) input::move_mouse(m.x, m.y, 0);
+            }
+            input::finish();
+
+            scheduler().run_frame();
+            if (g_exit_requested) break;
+
+            // gr_wait_frame()
+            const uint64_t now = SDL_GetTicks();
+            timer_advance %= 10;
+            timer_advance += static_cast<int>(now - last_frame_ticks);
+            last_frame_ticks = now;
+            bool jump = false;
+            if (fast || !shot_path.empty()) {
+                // No pacing; timers advance as if every frame took its full time.
+                timer_advance = (timer_advance % 10) + g_frame_ms;
+            } else if (now > g_next_frame_ticks) {
+                g_next_frame_ticks = now > g_next_frame_ticks + g_frame_ms ? now + g_frame_ms : g_next_frame_ticks + g_frame_ms;
+                if (g_current_jump < g_max_jump) {
+                    ++g_current_jump;
+                    jump = true;
+                } else {
+                    g_current_jump = 0;
+                }
+            } else {
+                const uint64_t delay = g_next_frame_ticks - now;
+                g_next_frame_ticks += g_frame_ms;
+                if (delay) SDL_Delay(static_cast<Uint32>(delay));
+                g_current_jump = 0;
+            }
+
+            // gr_draw_frame(): a skipped frame still counts towards the jump limit.
+            if (jump) {
+                ++g_current_jump;
+            } else {
+                render::draw_frame();
+                ++drawn;
+            }
+
+            for (int& t : timer) t += timer_advance / 10;
+
+            const uint64_t after = SDL_GetTicks();
+            if (after - fps_window_start >= 1000) {
+                fps = drawn;
+                drawn = 0;
+                fps_window_start = after;
+            }
+        }
+        exit_code = g_exit_code;
+    } catch (const std::exception& ex) {
+        show_fatal(ex.what());
+        exit_code = 1;
+    }
+
+    scheduler().kill_all();
+    scheduler().run_frame();  // sweeps every process
+    audio::shutdown();
+    fonts().release_textures();
+    graphics().release_textures();
+    input::shutdown();
+    render::shutdown();
+    SDL_Quit();
+    return exit_code;
+}
+
+}  // namespace fx
