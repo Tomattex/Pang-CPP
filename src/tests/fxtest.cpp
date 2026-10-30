@@ -342,6 +342,16 @@ void test_audio() {
     }
     CHECK(load_song("cd-ogg/creditos.it") == -1);  // missing in the game, like in the original
 
+    // 20.ogg (stage clear) is 48 kHz: 178176 samples, 3.71 s. SDL 1.2 did not
+    // resample it to the 44.1 kHz mixer, so in the original it lasts 4.04 s.
+    const int jingle = load_song("cd-ogg/20.ogg");
+    play_song(jingle, 0);
+    const uint64_t start = SDL_GetTicks();
+    while (is_playing_song() && SDL_GetTicks() - start < 6000) SDL_Delay(5);
+    const uint64_t played = SDL_GetTicks() - start;
+    std::printf("  20.ogg: %llu ms\n", static_cast<unsigned long long>(played));
+    CHECK(played > 3900 && played < 4250);
+
     const int wav = load_wav("wav/s001.wav");
     CHECK(wav > 0);
     // Eight channels: a ninth sound is dropped, as SDL_mixer did for Fénix.

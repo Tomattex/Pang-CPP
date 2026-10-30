@@ -63,6 +63,7 @@ struct Music {
     stb_vorbis* ogg = nullptr;
     jar_xm_context_t* xm = nullptr;
     int channels = 2;
+    int rate = kRate;  // of the decoded frames
     int loops = 0;
     bool playing = false;
     uint64_t fade_total = 0, fade_left = 0;  // in frames; 0 = not fading
@@ -91,6 +92,22 @@ public:
 private:
     SDL_AudioStream* s_;
 };
+
+// The rate a `src` Hz stream really played at in Fénix. SDL 1.2's
+// SDL_BuildAudioCVT (used by SDL_mixer for WAVs and OGG music) only halves or
+// doubles the rate; when what is left is not a match it "punts" and plays the
+// samples as if they were already at the mixer rate. A 48 kHz OGG on PiX
+// Pang's 44.1 kHz mixer comes out about 8% slower and lower in pitch.
+int sdl12_played_rate(int src) {
+    if (src <= 0 || src == kRate) return kRate;
+    const bool down = src > kRate;
+    int lo = down ? kRate : src;
+    const int hi = down ? src : kRate;
+    int factor = 1;
+    while ((lo * 2) / 100 <= hi / 100) lo *= 2, factor *= 2;
+    if (lo / 100 == hi / 100) return src;  // converted properly
+    return down ? kRate * factor : kRate / factor;
+}
 
 // --- Sound channels ----------------------------------------------------------------------
 
@@ -214,6 +231,7 @@ int load_wav(std::string_view path) {
         SDL_Log("load_wav: %s: %s", file.string().c_str(), SDL_GetError());
         return -1;
     }
+    spec.freq = sdl12_played_rate(spec.freq);
     Uint8* out = nullptr;
     int out_len = 0;
     const bool ok = SDL_ConvertAudioSamples(&spec, buf, static_cast<int>(len), &kMixSpec, &out, &out_len);
@@ -302,7 +320,7 @@ void play_song(int song, int loops) {
         }
         const stb_vorbis_info info = stb_vorbis_get_info(g_music.ogg);
         channels = std::clamp(info.channels, 1, 2);
-        rate = static_cast<int>(info.sample_rate);
+        rate = sdl12_played_rate(static_cast<int>(info.sample_rate));
     } else {
         if (jar_xm_create_context_safe(&g_music.xm, reinterpret_cast<const char*>(s.data->data()), s.data->size(),
                                        kRate) != 0) {
@@ -316,6 +334,7 @@ void play_song(int song, int loops) {
     SDL_SetAudioStreamFormat(g_music.stream, &src, nullptr);
     SDL_ClearAudioStream(g_music.stream);
     g_music.channels = channels;
+    g_music.rate = rate;
     g_music.song = &s;
     g_music.loops = loops;
     g_music.playing = true;
@@ -347,7 +366,7 @@ void fade_music_off(int ms) {
         stop_music_locked();
         return;
     }
-    g_music.fade_total = g_music.fade_left = static_cast<uint64_t>(ms) * kRate / 1000;
+    g_music.fade_total = g_music.fade_left = static_cast<uint64_t>(ms) * g_music.rate / 1000;
 }
 
 void play_cd(int /*track*/, int /*mode*/) {}
