@@ -39,10 +39,11 @@ constexpr uint32_t to_fenix_pixel(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     return 0xff000000u | (uint32_t(r) << 16) | (uint32_t(g) << 8) | b;
 }
 
-// Fénix's own PNG loader (load_png) is different: only the alpha channel
-// decides transparency, and an opaque pixel that would become colour 0 is
-// bumped to colour 1 (the darkest blue) so black outlines stay visible.
-constexpr uint32_t png_to_fenix_pixel(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+// Image files (load_png, and load_image from Image.dll) are different: only
+// the alpha channel decides transparency, and an opaque pixel that would
+// become colour 0 is bumped to colour 1 (the darkest blue) so black stays
+// visible. The original shows JPG backgrounds' black as RGB (0,0,8).
+constexpr uint32_t image_to_fenix_pixel(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     if (a < 128) return kTransparent;
     if ((r >> 3) == 0 && (g >> 2) == 0 && (b >> 3) == 0) return rgb565_to_argb(1);
     return 0xff000000u | (uint32_t(r) << 16) | (uint32_t(g) << 8) | b;
@@ -126,12 +127,8 @@ public:
 
     int load_fpg(std::string_view fenix_path);  // -1 on error
     void unload_fpg(int file);
-    // How a loose image file becomes a Fénix map (see to_fenix_pixel()).
-    enum class Loader {
-        Png,       // Fénix's load_png(): alpha decides, black stays visible
-        SdlImage,  // load_image() from Image.dll: SDL_image + 16-bit conversion, black is transparent
-    };
-    int load_image(std::string_view fenix_path, Loader loader);  // graph code, 0 on error
+    // A loose PNG/JPG as a Fénix map (see image_to_fenix_pixel()).
+    int load_image(std::string_view fenix_path);  // graph code, 0 on error
     int new_map(int width, int height);
     int add_map(std::unique_ptr<Map> map);  // into the system library
     void unload_map(int file, int graph);

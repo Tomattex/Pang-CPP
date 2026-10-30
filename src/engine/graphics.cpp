@@ -262,9 +262,9 @@ int Graphics::add_map(std::unique_ptr<Map> map) {
     return code;
 }
 
-int Graphics::load_image(std::string_view fenix_path, Loader loader) {
+int Graphics::load_image(std::string_view fenix_path) {
     const auto path = resolve(fenix_path);
-    const std::string key = (loader == Loader::Png ? "png:" : "img:") + path_key(path);
+    const std::string key = path_key(path);
     if (auto it = image_codes_.find(key); it != image_codes_.end() && system_.get(it->second)) return it->second;
     auto data = read_file(path);
     if (!data) {
@@ -280,8 +280,7 @@ int Graphics::load_image(std::string_view fenix_path, Loader loader) {
     auto m = std::make_unique<Map>(w, h);
     uint32_t* out = m->pixels();
     for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
-        out[i] = loader == Loader::Png ? png_to_fenix_pixel(px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3])
-                                       : to_fenix_pixel(px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3]);
+        out[i] = image_to_fenix_pixel(px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3]);
     stbi_image_free(px);
     m->mark_dirty();
     const int code = add_map(std::move(m));
@@ -311,8 +310,8 @@ void Graphics::release_textures() {
 Map* map(int file, int graph) { return graphics().get(file, graph); }
 int load_fpg(std::string_view path) { return graphics().load_fpg(path); }
 void unload_fpg(int file) { graphics().unload_fpg(file); }
-int load_png(std::string_view path) { return graphics().load_image(path, Graphics::Loader::Png); }
-int load_image(std::string_view path) { return graphics().load_image(path, Graphics::Loader::SdlImage); }
+int load_png(std::string_view path) { return graphics().load_image(path); }
+int load_image(std::string_view path) { return graphics().load_image(path); }
 int new_map(int width, int height, int /*depth*/) { return graphics().new_map(width, height); }
 void unload_map(int file, int graph) { graphics().unload_map(file, graph); }
 

@@ -359,6 +359,7 @@ bool init(const char* title, int width, int height, bool fullscreen) {
     }
     SDL_SetRenderLogicalPresentation(g_renderer, width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX);
     SDL_SetRenderVSync(g_renderer, 0);  // pacing is done by the runtime
+    SDL_HideCursor();                   // gr_init(): SDL_ShowCursor(0); the game draws its own pointer
     return true;
 }
 
