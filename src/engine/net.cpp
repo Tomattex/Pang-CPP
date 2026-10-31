@@ -234,6 +234,19 @@ public:
         SDL_RenderPresent(r);
     }
 
+    // The round trip to the other player, small in the top right corner.
+    void ping(int ms) {
+        if (!small_) small_ = Font::system();
+        SDL_Renderer* r = render::renderer();
+        SDL_SetRenderClipRect(r, nullptr);
+        const std::string text = "Ping " + std::to_string(ms) + " ms";
+        const float x = float(render::width() - 6 - small_->text_width(text)), y = 5;
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                if (dx || dy) small_->draw(r, text, x + dx, y + dy, 0xff000000u);
+        small_->draw(r, text, x, y, ms > 250 ? 0xffff5050u : ms > 150 ? 0xffffe040u : 0xffffffffu);
+    }
+
     // A band across the top of the game's frame with `text` in it.
     void notice(const std::string& text, float opacity) {
         load();
@@ -247,7 +260,7 @@ public:
     }
 
 private:
-    std::unique_ptr<Font> font_;
+    std::unique_ptr<Font> font_, small_;
     std::unique_ptr<Map> background_;
 };
 Screen g_screen;
@@ -274,6 +287,8 @@ struct SessionState {
     uint64_t last_heard = 0;
     int peer_done = -1, peer_total = 0;  // host: how far the guest got catching up (-1: done)
     std::string names[2];                // nicknames: host, guest
+    uint64_t ping_sent = 0;              // when the last ping went out
+    int ping_ms = -1;                    // round trip, smoothed (-1: none yet)
 };
 SessionState g;
 bool g_replaying = false;  // catching up: the game's calls come from the host's past
@@ -359,6 +374,15 @@ void handle_message(uint8_t type, const std::vector<uint8_t>& payload, std::opti
         case Progress: {
             const int done = static_cast<int>(r.num<uint32_t>()), total = static_cast<int>(r.num<uint32_t>());
             if (r.ok && g.peer_done >= 0) g.peer_done = done, g.peer_total = total;
+            break;
+        }
+        case Ping: g.link.send(Pong, payload); break;
+        case Pong: {
+            const uint64_t sent = r.num<uint64_t>();
+            if (!r.ok) break;
+            const int rtt = static_cast<int>(now_ms() - sent);
+            g.ping_ms = g.ping_ms < 0 ? rtt : (g.ping_ms * 3 + rtt) / 4;
+            log_line("ping %d ms", rtt);
             break;
         }
         case Bye:
@@ -719,6 +743,7 @@ void draw_overlay() {
         }
     }
     if (!lines.empty()) g_screen.lines(lines, g_status_y);
+    if (g.active && g.ping_ms >= 0 && !(g.host && g.peer_done >= 0)) g_screen.ping(g.ping_ms);
 
     const uint64_t now = now_ms();
     if (!g_notice.empty() && now < g_notice_until) {
@@ -1076,6 +1101,14 @@ bool exchange(int frame, const InputFrame& local, InputFrame& first, InputFrame&
     Writer w;
     w.num(static_cast<uint32_t>(ahead)).frame(local);
     g.link.send(Input, w.v);
+    // Once a second, for the ping shown in the corner (not while the guest is
+    // still catching up: it answers on another connection then).
+    if (const uint64_t now = now_ms(); now - g.ping_sent >= 1000 && !(g.host && g.peer_done >= 0)) {
+        g.ping_sent = now;
+        Writer p;
+        p.num(now);
+        g.link.send(Ping, p.v);
+    }
 
     const bool first_frames = frame < g.start + g.delay;  // nobody's input reached them
     uint64_t drawn_at = now_ms();
