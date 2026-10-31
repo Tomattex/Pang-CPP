@@ -148,7 +148,7 @@ fx::Task Int3titulo::run() {
     spawn<Int3_cuadro3>();
     spawn<Int3_cuadro4>();
     spawn<Int3_cuadrosalir>();
-    spawn<Int3_cuadroonline>();  // (online)
+    if (!fx::net::active()) spawn<Int3_cuadroonline>();  // (online) not while playing online
     spawn<Ratonera>();
     spawn<Musica>(5);
     write_string(fnt1, 400, 600, 7, &texto_menu);

@@ -134,9 +134,10 @@ void show_fatal(const char* what) {
     if (!g_automated) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "PiX Pang", what, render::window());
 }
 
-// --keys "frame:code[:frames],..." : scripted key presses for automated runs.
+// --keys "frame:code[:frames[:ascii]],..." : scripted key presses for automated
+// runs; `ascii` also types that character (and sets scan_code) on the first frame.
 struct ScriptedKey {
-    int frame, code, frames;
+    int frame, code, frames, ascii;
 };
 
 // --mouse "frame:x:y[:buttons[:frames]],...": move the pointer there and hold
@@ -176,14 +177,8 @@ std::vector<ScriptedKey> parse_keys(const std::string& spec) {
     while (pos < spec.size()) {
         size_t end = spec.find(',', pos);
         if (end == std::string::npos) end = spec.size();
-        const std::string item = spec.substr(pos, end - pos);
-        const size_t c1 = item.find(':');
-        if (c1 != std::string::npos) {
-            const size_t c2 = item.find(':', c1 + 1);
-            ScriptedKey k{atoi(item.substr(0, c1)), atoi(item.substr(c1 + 1, c2 == std::string::npos ? std::string::npos : c2 - c1 - 1)), 6};
-            if (c2 != std::string::npos) k.frames = atoi(item.substr(c2 + 1));
-            out.push_back(k);
-        }
+        const std::vector<int> v = split_ints(spec.substr(pos, end - pos));
+        if (v.size() >= 2) out.push_back({v[0], v[1], v.size() > 2 ? v[2] : 6, v.size() > 3 ? v[3] : 0});
         pos = end + 1;
     }
     return out;
@@ -437,9 +432,15 @@ void catch_up(net::Catchup& c) {
     g_boot();
     uint64_t shown = 0;
     bool ok = true;
+    size_t next_event = 0;
     for (size_t r = 0; r < c.runs.size() && ok; ++r) {
         const journal::Step& step = c.runs[r].step;
         for (uint32_t n = 0; n < c.runs[r].count && ok; ++n) {
+            for (; next_event < c.events.size() && c.events[next_event].frame <= g_frame; ++next_event) {
+                const journal::Event& e = c.events[next_event];
+                net::apply_event(e);
+                journal::add_event(e.kind, e.data);
+            }
             input::apply(step.first);
             input::set_second(step.second);
             scheduler().run_frame();
@@ -560,6 +561,8 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
                 input::handle_event(e);
             }
             input::end_frame(local);
+            for (const ScriptedKey& k : scripted)
+                if (frames == k.frame && k.ascii) local.scan_code = static_cast<uint8_t>(k.code), local.ascii = static_cast<uint8_t>(k.ascii);
             for (const ScriptedMouse& m : scripted_mouse) {
                 const bool press = frames == m.frame, release = m.buttons && frames == m.frame + m.frames;
                 if (!press && !release) continue;

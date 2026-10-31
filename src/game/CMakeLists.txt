@@ -15,6 +15,7 @@ endif()
 file(GLOB_RECURSE GAME_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
 add_executable(pixpang WIN32 ${GAME_SOURCES})
 target_link_libraries(pixpang PRIVATE fxrt)
+set_source_files_properties(online.cpp PROPERTIES COMPILE_DEFINITIONS "PIXPANG_DEFAULT_SERVER=\"${PIXPANG_DEFAULT_SERVER}\"")
 if(MSVC)
     # Processes are big coroutines with many locals. The translated code keeps
     # Fénix's idioms on purpose (constant conditions, locals shadowing globals,

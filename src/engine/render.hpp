@@ -9,6 +9,7 @@ struct SDL_Window;
 namespace fx {
 
 class Map;
+class Process;
 
 // Fénix drawing flags (the `flags` local).
 enum DrawFlags {
@@ -77,6 +78,18 @@ void window_to_logical(float wx, float wy, float& lx, float& ly);
 void draw_frame();
 // Something the engine draws on top of every frame shown (not in get_screen()).
 void set_overlay(void (*draw)());
+
+// Another view of the same game: some things drawn mirrored across the
+// vertical line x = axis, without touching the game state (online, the second
+// player sees the players' HUD swapped, so each one finds themselves on the left).
+struct Mirror {
+    int axis = 0;
+    // 0 drawn as it is, 1 mirrored, 2 mirrored and flipped horizontally.
+    int (*process)(const Process& p) = nullptr;
+    bool (*text)(int x, int y, int align) = nullptr;
+};
+void set_mirror(Mirror mirror);
+const Mirror& mirror();
 // Regions, scrolls, background and drawing target as at start-up (the window
 // and the overlay stay).
 void reset();

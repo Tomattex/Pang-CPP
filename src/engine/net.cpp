@@ -25,7 +25,8 @@ namespace fx::net {
 namespace {
 
 constexpr uint32_t kMagic = 0x47505850;  // "PXPG"
-constexpr uint16_t kProtocol = 2;
+constexpr uint16_t kProtocol = 3;
+constexpr uint64_t kServerPingMs = 15000;  // a host waiting in the server's list says it is still there
 constexpr uint64_t kTimeoutMs = 10000;   // silence that ends a session
 constexpr uint64_t kConnectMs = 8000;    // how long a guest keeps trying to connect
 constexpr uint64_t kHandshakeMs = 15000;
@@ -146,11 +147,27 @@ Look g_look;
 Me g_me;
 bool g_joined = false;  // this machine joined someone's game: its own language and window apply
 
-std::string text(Text id, const std::string& arg = {}) {
+std::string text(Text id, const std::string& a = {}, const std::string& b = {}) {
     std::string s = g_look.text ? g_look.text(id, g_joined ? g_me.language : std::string()) : std::string();
-    if (const size_t p = s.find("%s"); p != std::string::npos) s.replace(p, 2, arg);
+    size_t at = 0;
+    for (const std::string* arg : {&a, &b}) {
+        at = s.find("%s", at);
+        if (at == std::string::npos) break;
+        s.replace(at, 2, *arg);
+        at += arg->size();
+    }
     return s;
 }
+
+// A nickname as it travels: no tabs or line ends (the game server's lines use them).
+std::string clean_nick(const std::string& raw) {
+    std::string out;
+    for (unsigned char c : raw)
+        if (c >= 0x20 && c != 0x7f) out.push_back(static_cast<char>(c));
+    return out.empty() ? "?" : out.substr(0, 32);
+}
+
+int g_status_y = 330;
 
 std::string percent(int done, int total) { return std::to_string(total > 0 ? done * 100 / total : 0) + "%"; }
 
@@ -256,8 +273,40 @@ struct SessionState {
     std::map<int, uint64_t> my_hashes, their_hashes;
     uint64_t last_heard = 0;
     int peer_done = -1, peer_total = 0;  // host: how far the guest got catching up (-1: done)
+    std::string names[2];                // nicknames: host, guest
 };
 SessionState g;
+bool g_replaying = false;  // catching up: the game's calls come from the host's past
+
+// What the game sees of sessions: active(), is_host(), guest_control(),
+// player_name(). Every change goes into the journal, so a machine catching up
+// sees, frame by frame, the sessions the host had back then (with other
+// players), not its own.
+constexpr uint8_t kEventSession = 2;
+struct View {
+    bool active = false, host = false;
+    int guest_control = 0;
+    std::string names[2];
+};
+View g_view;  // while replaying
+
+void journal_session() {
+    Writer w;
+    w.num(static_cast<uint8_t>(g.active)).num(static_cast<uint8_t>(g.host)).num(static_cast<uint8_t>(g.guest_control));
+    w.str(g.names[0]).str(g.names[1]);
+    journal::add_event(kEventSession, w.v);
+}
+
+void replay_session(const std::vector<uint8_t>& data) {
+    Reader r{data};
+    View v;
+    v.active = r.num<uint8_t>() != 0;
+    v.host = r.num<uint8_t>() != 0;
+    v.guest_control = r.num<uint8_t>();
+    v.names[0] = r.str();
+    v.names[1] = r.str();
+    if (r.ok) g_view = std::move(v);
+}
 
 void end_session(End why) {
     if (!g.active) return;
@@ -268,6 +317,7 @@ void end_session(End why) {
     g.link.reset();
     if (why != End::Quit) show_notice(text(why == End::Desync ? Text::Desync : Text::ErrorLost));
     g.active = false;
+    journal_session();
     g.mine.clear(), g.theirs.clear(), g.my_hashes.clear(), g.their_hashes.clear();
     log_line("session ended%s", why == End::Lost ? " (connection lost)" : why == End::Desync ? " (desync)" : "");
 }
@@ -346,18 +396,21 @@ struct Setup {
     enum class Step { Off, Waiting, Connecting, RelayGreeting, Handshake, Failed } step = Step::Off;
     std::string error;  // what Failed shows
 
-    // Host: a listening socket and, optionally, a room on a relay server.
+    // Host: a listening socket and, optionally, a room in the game server's list.
     sock::Handle listener = sock::kInvalid;
     uint16_t port = kDefaultPort;
-    std::string relay_server;
+    std::string server;
+    Listing listing;
     std::vector<std::string> addresses;
     std::string last_error;  // why the previous player could not join
     enum class Relay { None, Connecting, Greeting, Room, Failed } relay_state = Relay::None;
     sock::Link relay;
     std::string room;
+    uint64_t next_server_ping = 0;
+    std::string peer_nick;  // the other player's
 
     // Guest: where to.
-    std::string address;  // "host:port", shown while connecting
+    std::string address;  // what the screen calls it while connecting
     std::string target_host, room_code;
     uint16_t target_port = kDefaultPort;
     uint64_t connect_started = 0, retry_at = 0;
@@ -377,7 +430,6 @@ struct Setup {
     Setup& operator=(const Setup&) = delete;
 };
 std::unique_ptr<Setup> s = std::make_unique<Setup>();
-bool g_replaying = false;  // catching up: the game's calls come from the host's past
 uint64_t g_catch_up_started = 0;
 
 void fail(Text why, const std::string& detail = {}) {
@@ -392,9 +444,10 @@ void fail(Text why, const std::string& detail = {}) {
 // Host: the player who was connecting could not join; wait for another one.
 void rehost(const std::string& why) {
     const uint16_t port = s->port;
-    const std::string relay = s->relay_server;
+    const std::string server = s->server;
+    const Listing listing = s->listing;
     s = std::make_unique<Setup>();
-    host(port, relay);
+    host(port, server, listing);
     s->last_error = why;
     log_line("host: %s", why.c_str());
 }
@@ -409,6 +462,7 @@ void enter_handshake() {
     if (s->role == Setup::Role::Guest) {
         Writer w;
         w.num(kMagic).num(kProtocol).str(PIXPANG_BUILD_ID).num(data_hash()).num(static_cast<uint8_t>(g_me.control));
+        w.str(clean_nick(g_me.nick));
         s->link.send(Hello, w.v);
     }
 }
@@ -433,6 +487,7 @@ void start_session() {
     const journal::Boot& boot = journal::boot();
     Writer w;
     w.num(static_cast<uint32_t>(start)).num(static_cast<uint8_t>(delay)).num(static_cast<uint8_t>(s->guest_control));
+    w.str(clean_nick(s->listing.nick));
     w.num(boot.seed).num(boot.epoch).num(boot.utc_offset);
     w.num(static_cast<uint32_t>(boot.argv.size()));
     for (const std::string& a : boot.argv) w.str(a);
@@ -443,6 +498,8 @@ void start_session() {
         w.frame(run.step.first).frame(run.step.second).num(run.step.elapsed).num(run.count);
     w.num(static_cast<uint32_t>(journal::hashes().size()));
     for (uint64_t h : journal::hashes()) w.num(h);
+    w.num(static_cast<uint32_t>(journal::events().size()));
+    for (const journal::Event& e : journal::events()) w.num(static_cast<uint32_t>(e.frame)).num(e.kind).bytes(e.data);
     s->link.send(Session, w.v);
     log_line("host: rtt %llu ms, delay %d frames, start at frame %d, %zu bytes", static_cast<unsigned long long>(rtt),
              delay, start, w.v.size());
@@ -456,6 +513,9 @@ void start_session() {
     g.guest_control = s->guest_control;
     g.last_heard = now_ms();
     g.peer_done = 0, g.peer_total = start;
+    g.names[0] = clean_nick(s->listing.nick);
+    g.names[1] = s->peer_nick;
+    journal_session();
     s = std::make_unique<Setup>();
 }
 
@@ -465,6 +525,7 @@ bool read_session(const std::vector<uint8_t>& payload) {
     c.start = static_cast<int>(r.num<uint32_t>());
     s->delay = r.num<uint8_t>();
     s->guest_control = r.num<uint8_t>();
+    s->peer_nick = clean_nick(r.str());
     c.boot.seed = r.num<uint32_t>();
     c.boot.epoch = r.num<int64_t>();
     c.boot.utc_offset = r.num<int32_t>();
@@ -484,6 +545,13 @@ bool read_session(const std::vector<uint8_t>& payload) {
         c.runs.push_back(run);
     }
     for (uint32_t i = 0, n = r.num<uint32_t>(); i < n && r.ok; ++i) c.hashes.push_back(r.num<uint64_t>());
+    for (uint32_t i = 0, n = r.num<uint32_t>(); i < n && r.ok; ++i) {
+        journal::Event e;
+        e.frame = static_cast<int>(r.num<uint32_t>());
+        e.kind = r.num<uint8_t>();
+        e.data = r.bytes();
+        c.events.push_back(std::move(e));
+    }
     if (!r.ok) return false;
     log_line("guest: delay %d frames, catching up %d frames", s->delay, c.start);
     s->catchup = std::move(c);
@@ -505,9 +573,15 @@ void host_step() {
             if (st < 0) {
                 s->relay_state = Setup::Relay::Failed;
             } else if (st > 0) {
-                s->relay.send_line("PXRELAY 1 HOST");
+                s->relay.send_line("PXSERVER 1 HOST\t" + clean_nick(s->listing.nick) + "\t" +
+                                   std::to_string(s->listing.mode) + "\t" + std::to_string(s->listing.level));
                 s->relay_state = Setup::Relay::Greeting;
+                s->next_server_ping = now_ms() + kServerPingMs;
             }
+        }
+        if (s->relay_state == Setup::Relay::Room && now_ms() >= s->next_server_ping) {
+            s->relay.send_line("PING");
+            s->next_server_ping = now_ms() + kServerPingMs;
         }
         if (s->relay_state == Setup::Relay::Greeting || s->relay_state == Setup::Relay::Room) {
             if (!s->relay.pump()) {
@@ -518,17 +592,21 @@ void host_step() {
                     if (line.starts_with("ROOM ")) {
                         s->room = line.substr(5);
                         s->relay_state = Setup::Relay::Room;
-                    } else if (line == "PEER") {
+                    } else if (line.starts_with("PEER")) {
+                        s->peer_nick = clean_nick(line.size() > 5 ? line.substr(5) : std::string());
                         s->link = std::move(s->relay);
-                        log_line("host: a player joined room %s", s->room.c_str());
+                        log_line("host: %s joined room %s", s->peer_nick.c_str(), s->room.c_str());
                         return enter_handshake();
+                    } else if (line.starts_with("ERROR")) {
+                        s->relay_state = Setup::Relay::Failed;
+                        break;
                     }
                 }
             }
         }
         if (s->relay_state == Setup::Relay::Failed) s->relay.reset();
         if (s->listener == sock::kInvalid && (s->relay_state == Setup::Relay::None || s->relay_state == Setup::Relay::Failed))
-            fail(s->relay_state == Setup::Relay::Failed ? Text::ErrorRelay : Text::ErrorPort, std::to_string(s->port));
+            fail(s->relay_state == Setup::Relay::Failed ? Text::ErrorServer : Text::ErrorPort, std::to_string(s->port));
         return;
     }
     if (s->step != Setup::Step::Handshake) return;
@@ -543,6 +621,8 @@ void host_step() {
             const std::string build = r.str();
             const uint64_t data = r.num<uint64_t>();
             s->guest_control = r.num<uint8_t>() == 2 ? 2 : 0;
+            const std::string nick = r.str();
+            if (r.ok) s->peer_nick = clean_nick(nick);
             const bool version_ok = r.ok && magic == kMagic && protocol == kProtocol && build == PIXPANG_BUILD_ID;
             if (!version_ok || data != data_hash()) {
                 s->link.send(Reject, {static_cast<uint8_t>(version_ok ? BadData : BadVersion)});
@@ -578,19 +658,19 @@ void guest_step() {
             return;
         }
         if (!s->room_code.empty()) {
-            s->link.send_line("PXRELAY 1 JOIN " + s->room_code);
+            s->link.send_line("PXSERVER 1 JOIN\t" + s->room_code + "\t" + clean_nick(g_me.nick));
             s->step = Setup::Step::RelayGreeting;
         } else {
             return enter_handshake();
         }
     }
     if (s->step == Setup::Step::RelayGreeting) {
-        if (!s->link.pump()) return fail(Text::ErrorRelay);
+        if (!s->link.pump()) return fail(Text::ErrorServer);
         std::string line;
         while (s->link.next_line(line)) {
-            if (line == "PEER") return enter_handshake();
+            if (line.starts_with("PEER")) return enter_handshake();
             if (line.starts_with("ERROR"))
-                return fail(line.find("room") != std::string::npos ? Text::ErrorRoom : Text::ErrorRelay);
+                return fail(line.find("room") != std::string::npos ? Text::ErrorRoom : Text::ErrorServer);
         }
         return;
     }
@@ -611,7 +691,7 @@ void guest_step() {
 void draw_overlay() {
     std::vector<std::string> lines;
     if (g.active && g.host && g.peer_done >= 0) {
-        lines.push_back(text(Text::PeerJoining, percent(g.peer_done, g.peer_total)));
+        lines.push_back(text(Text::PeerJoining, g.names[1], percent(g.peer_done, g.peer_total)));
     } else if (!g.active && !g_replaying) {
         switch (s->step) {
             case Setup::Step::Waiting:
@@ -624,9 +704,10 @@ void draw_overlay() {
                 if (s->listener == sock::kInvalid) lines.push_back(text(Text::ErrorPort, std::to_string(s->port)));
                 if (!s->last_error.empty()) lines.push_back(s->last_error);
                 if (s->relay_state == Setup::Relay::Connecting || s->relay_state == Setup::Relay::Greeting)
-                    lines.push_back(text(Text::RelayConnecting));
-                if (s->relay_state == Setup::Relay::Room) lines.push_back(text(Text::RoomCode, s->room));
-                if (s->relay_state == Setup::Relay::Failed) lines.push_back(text(Text::ErrorRelay));
+                    lines.push_back(text(Text::ServerConnecting));
+                if (s->relay_state == Setup::Relay::Room)
+                    lines.push_back(text(Text::Listed, clean_nick(s->listing.nick), s->room));
+                if (s->relay_state == Setup::Relay::Failed) lines.push_back(text(Text::ErrorServer));
                 break;
             case Setup::Step::Connecting:
             case Setup::Step::RelayGreeting:
@@ -637,7 +718,7 @@ void draw_overlay() {
             case Setup::Step::Off: break;
         }
     }
-    if (!lines.empty()) g_screen.lines(lines, 330);
+    if (!lines.empty()) g_screen.lines(lines, g_status_y);
 
     const uint64_t now = now_ms();
     if (!g_notice.empty() && now < g_notice_until) {
@@ -647,33 +728,134 @@ void draw_overlay() {
 }
 
 // --net arguments, applied by start_from_args().
-std::string g_arg_net, g_arg_relay;
+std::string g_arg_net, g_arg_server;
+
+// The game server's list, asked for in the background.
+struct ListRequest {
+    sock::Link link;
+    bool connected = false, announced = false;
+    uint64_t started = 0;
+    std::vector<Game> games;  // as they arrive
+};
+std::unique_ptr<ListRequest> g_list;
+bool g_list_unreachable = false;  // refresh_games() had no server to ask
+ListStatus g_list_status = ListStatus::Idle;
+std::vector<Game> g_games;
+
+constexpr uint8_t kEventGames = 1;
+
+std::vector<uint8_t> encode_games(ListStatus status, const std::vector<Game>& games) {
+    Writer w;
+    w.num(static_cast<uint8_t>(status)).num(static_cast<uint32_t>(games.size()));
+    for (const Game& game : games)
+        w.str(game.code).str(game.nick).num(static_cast<int32_t>(game.mode)).num(static_cast<int32_t>(game.level));
+    return w.v;
+}
+
+void decode_games(const std::vector<uint8_t>& data) {
+    Reader r{data};
+    const auto status = static_cast<ListStatus>(r.num<uint8_t>());
+    std::vector<Game> games;
+    for (uint32_t i = 0, n = r.num<uint32_t>(); i < n && r.ok && i < 200; ++i) {
+        Game game;
+        game.code = r.str();
+        game.nick = r.str();
+        game.mode = r.num<int32_t>();
+        game.level = r.num<int32_t>();
+        games.push_back(std::move(game));
+    }
+    if (!r.ok) return;
+    g_list_status = status;
+    g_games = std::move(games);
+}
+
+// What the game sees of the list changes here, at the start of a frame, and
+// goes into the journal so a replay of the game sees the same.
+void publish_games(ListStatus status, std::vector<Game> games) {
+    g_list_status = status;
+    g_games = std::move(games);
+    journal::add_event(kEventGames, encode_games(g_list_status, g_games));
+}
+
+void list_step() {
+    if (g_replaying || g.active) {
+        // No list in a session (both games must see the same), nor while catching up.
+        g_list.reset();
+        g_list_unreachable = false;
+        return;
+    }
+    if (g_list_unreachable) {
+        g_list_unreachable = false;
+        publish_games(ListStatus::Failed, {});
+    }
+    if (!g_list) return;
+    ListRequest& q = *g_list;
+    if (!q.announced) {
+        q.announced = true;
+        if (g_list_status != ListStatus::Ready) publish_games(ListStatus::Loading, g_games);  // the last list stays meanwhile
+    }
+    const auto give_up = [] {
+        g_list.reset();
+        publish_games(ListStatus::Failed, g_games);
+    };
+    if (now_ms() - q.started > 8000) return give_up();
+    if (!q.connected) {
+        const int st = q.link.handle() == sock::kInvalid ? -1 : sock::connect_state(q.link.handle());
+        if (st < 0) return give_up();
+        if (st == 0) return;
+        q.connected = true;
+        q.link.send_line("PXSERVER 1 LIST");
+    }
+    const bool alive = q.link.pump();
+    std::string line;
+    while (q.link.next_line(line)) {
+        if (line == "END") {
+            std::vector<Game> games = std::move(q.games);
+            g_list.reset();
+            publish_games(ListStatus::Ready, std::move(games));
+            return;
+        }
+        if (line.starts_with("GAME\t")) {
+            std::vector<std::string> f;
+            for (size_t pos = 5;;) {
+                const size_t tab = line.find('\t', pos);
+                f.push_back(line.substr(pos, tab == std::string::npos ? std::string::npos : tab - pos));
+                if (tab == std::string::npos) break;
+                pos = tab + 1;
+            }
+            if (f.size() >= 4 && q.games.size() < 200)
+                q.games.push_back({f[0], clean_nick(f[1]), std::atoi(f[2].c_str()), std::atoi(f[3].c_str())});
+        }
+    }
+    if (!alive) give_up();
+}
 
 }  // namespace
 
 // --- The game's calls ----------------------------------------------------------------------------
 
-void host(uint16_t port, const std::string& relay_server) {
+void host(uint16_t port, const std::string& server, const Listing& listing) {
     if (g_replaying || g.active) return;
     if (!sock::startup()) return;
     s = std::make_unique<Setup>();
     s->role = Setup::Role::Host;
     s->step = Setup::Step::Waiting;
     s->port = port;
-    s->relay_server = relay_server;
+    s->server = trim(server);
+    s->listing = listing;
     s->listener = sock::listen_tcp(port);
     s->addresses = sock::local_addresses();
-    if (!relay_server.empty()) {
+    if (!s->server.empty()) {
         std::string relay_host;
-        uint16_t relay_port = kDefaultRelayPort;
-        split_address(relay_server, relay_host, relay_port, kDefaultRelayPort);
+        uint16_t relay_port = kDefaultServerPort;
+        split_address(s->server, relay_host, relay_port, kDefaultServerPort);
         s->relay = sock::Link(sock::connect_tcp(relay_host, relay_port));
         s->relay_state = s->relay.handle() == sock::kInvalid ? Setup::Relay::Failed : Setup::Relay::Connecting;
     }
     log_line("host: waiting on port %u%s", port, s->listener == sock::kInvalid ? " (port in use)" : "");
 }
 
-void join(const std::string& target, const std::string& relay_server, const Me& me) {
+void join(const std::string& target, const std::string& server, const Me& me, const std::string& label) {
     if (g_replaying || g.active) return;
     if (!sock::startup()) return;
     s = std::make_unique<Setup>();
@@ -681,14 +863,14 @@ void join(const std::string& target, const std::string& relay_server, const Me& 
     g_me = me;
     const std::string t = trim(target);
     if (is_room_code(t)) {
-        if (trim(relay_server).empty()) return fail(Text::ErrorNoServer);
+        if (trim(server).empty()) return fail(Text::ErrorNoServer);
         s->room_code = t;
         for (char& c : s->room_code) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-        split_address(trim(relay_server), s->target_host, s->target_port, kDefaultRelayPort);
+        split_address(trim(server), s->target_host, s->target_port, kDefaultServerPort);
     } else {
         split_address(t, s->target_host, s->target_port, kDefaultPort);
     }
-    s->address = s->target_host + ":" + std::to_string(s->target_port);
+    s->address = label.empty() ? s->target_host + ":" + std::to_string(s->target_port) : label;
     s->step = Setup::Step::Connecting;
     s->connect_started = now_ms();
     s->link = sock::Link(sock::connect_tcp(s->target_host, s->target_port));
@@ -710,6 +892,30 @@ Status status() {
     }
 }
 
+void refresh_games(const std::string& server) {
+    // Nothing the game sees changes here (it is in the middle of a frame):
+    // list_step() makes the changes at the start of the next one.
+    if (g_list || g_replaying || g.active) return;
+    const std::string where = trim(server);
+    if (where.empty() || !sock::startup()) {
+        g_list_unreachable = true;
+        return;
+    }
+    std::string name;
+    uint16_t port = kDefaultServerPort;
+    split_address(where, name, port, kDefaultServerPort);
+    g_list = std::make_unique<ListRequest>();
+    g_list->link = sock::Link(sock::connect_tcp(name, port));
+    g_list->started = now_ms();
+}
+
+ListStatus games_status() { return g_list_status; }
+const std::vector<Game>& games() { return g_games; }
+
+const std::string& player_name(int player) { return (g_replaying ? g_view.names : g.names)[player == 0 ? 0 : 1]; }
+
+void set_status_place(int y) { g_status_y = y; }
+
 void set_look(Look look) {
     g_look = std::move(look);
     render::set_overlay(draw_overlay);
@@ -722,7 +928,7 @@ void take_args(std::vector<std::string>& args) {
     for (size_t i = 0; i < args.size(); ++i) {
         const bool has_value = i + 1 < args.size();
         if (args[i] == "--net" && has_value) g_arg_net = args[++i];
-        else if (args[i] == "--net-relay" && has_value) g_arg_relay = args[++i];
+        else if (args[i] == "--net-server" && has_value) g_arg_server = args[++i];
         else if (args[i] == "--net-log" && has_value) g_log_path = args[++i];
         else rest.push_back(args[i]);
     }
@@ -738,13 +944,17 @@ void take_args(std::vector<std::string>& args) {
 
 void start_from_args() {
     if (g_arg_net == "host" || g_arg_net.starts_with("host:")) {
-        host(g_arg_net.size() > 5 ? static_cast<uint16_t>(std::atoi(g_arg_net.c_str() + 5)) : kDefaultPort, g_arg_relay);
+        host(g_arg_net.size() > 5 ? static_cast<uint16_t>(std::atoi(g_arg_net.c_str() + 5)) : kDefaultPort, g_arg_server,
+             Listing{"host", 1, 0});
     } else if (g_arg_net.starts_with("join:")) {
-        join(g_arg_net.substr(5), g_arg_relay, Me{});
+        Me me;
+        me.nick = "guest";
+        join(g_arg_net.substr(5), g_arg_server, me);
     }
 }
 
 std::optional<Catchup> poll() {
+    list_step();
     if (g.active || g_replaying) return std::nullopt;
     // --net host keeps waiting for players, one session after another.
     if (s->step == Setup::Step::Off && (g_arg_net == "host" || g_arg_net.starts_with("host:"))) start_from_args();
@@ -761,7 +971,13 @@ std::optional<Catchup> poll() {
     }
     if (s->catchup) {
         g_replaying = true;
+        g_view = View{};  // the host's game starts with no session
         g_joined = true;
+        // The host's game starts with no list: its own events bring it.
+        g_list.reset();
+        g_list_unreachable = false;
+        g_list_status = ListStatus::Idle;
+        g_games.clear();
         g_catch_up_started = now_ms();
         Catchup c = std::move(*s->catchup);
         s->catchup.reset();
@@ -797,8 +1013,13 @@ bool catching_up(int done, int total, bool& quit) {
     w.num(static_cast<uint32_t>(done)).num(static_cast<uint32_t>(total));
     s->link.send(Progress, w.v);
     s->link.flush();
-    g_screen.page({text(Text::Joining, percent(done, total))});
+    g_screen.page({text(Text::Joining, s->peer_nick, percent(done, total))});
     return true;
+}
+
+void apply_event(const journal::Event& e) {
+    if (e.kind == kEventGames) decode_games(e.data);
+    if (e.kind == kEventSession) replay_session(e.data);
 }
 
 void catch_up_failed() {
@@ -825,15 +1046,19 @@ void begin(int frame) {
     g.guest_control = control;
     g.theirs = std::move(early);
     g.last_heard = now_ms();
+    g.names[0] = s->peer_nick;
+    g.names[1] = clean_nick(g_me.nick);
+    journal_session();
     s = std::make_unique<Setup>();
     g_replaying = false;
     log_line("guest: caught up in %llu ms, playing from frame %d",
              static_cast<unsigned long long>(now_ms() - g_catch_up_started), frame);
 }
 
-bool active() { return g.active; }
-bool is_host() { return g.host; }
-int guest_control() { return g.guest_control; }
+bool active() { return g_replaying ? g_view.active : g.active; }
+bool is_host() { return g_replaying ? g_view.host : g.host; }
+bool replaying() { return g_replaying; }
+int guest_control() { return g_replaying ? g_view.guest_control : g.guest_control; }
 const std::string& own_language() {
     static const std::string none;
     return g_joined ? g_me.language : none;
@@ -899,6 +1124,7 @@ void report_hash(int frame, uint64_t hash) {
 void shutdown() {
     end_session(End::Quit);
     s = std::make_unique<Setup>();
+    g_list.reset();
     render::set_overlay(nullptr);
     if (g_log) std::fclose(g_log);
     g_log = nullptr;

@@ -8,6 +8,7 @@ struct Journal {
     Boot boot;
     std::vector<Run> runs;
     std::vector<uint64_t> hashes;
+    std::vector<Event> events;
     int frames = 0;
 } g;
 
@@ -30,8 +31,11 @@ void add_hash(int frame, uint64_t hash) {
     if (frame % kHashEvery == 0 && frame / kHashEvery == static_cast<int>(g.hashes.size())) g.hashes.push_back(hash);
 }
 
+void add_event(uint8_t kind, std::vector<uint8_t> data) { g.events.push_back({g.frames, kind, std::move(data)}); }
+
 int frames() { return g.frames; }
 const std::vector<Run>& runs() { return g.runs; }
 const std::vector<uint64_t>& hashes() { return g.hashes; }
+const std::vector<Event>& events() { return g.events; }
 
 }  // namespace fx::journal

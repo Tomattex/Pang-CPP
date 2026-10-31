@@ -9,11 +9,15 @@
 #include "engine/net.hpp"
 #include "game/game.hpp"
 
+#ifndef PIXPANG_DEFAULT_SERVER
+#define PIXPANG_DEFAULT_SERVER ""
+#endif
+
 namespace {
 
 // --- Words -----------------------------------------------------------------------------------
 
-enum class W { Waiting, JoinTitle, AskAddress, JoinKeys, BackKey, Count };
+enum class W { Waiting, BackKey, Nick, Games, Searching, NoGames, ServerDown, JoinIp, ChooseKeys, Count };
 constexpr int kNetWords = static_cast<int>(fx::net::Text::Desync) + 1;
 constexpr int kMenuWords = static_cast<int>(W::Count);
 
@@ -26,71 +30,80 @@ struct Language {
 // One entry per lng/*.lng file of the game.
 const Language kLanguages[] = {
     {"espanol",
-     {"Tu IP: %s", "Código de sala: %s", "Conectando con el servidor de salas...",
-      "El jugador 2 se está conectando...", "El jugador 2 se está uniendo... %s", "Conectando con %s...",
-      "Uniéndose a la partida... %s", "El puerto %s está ocupado", "No se pudo conectar (%s)",
+     {"Tu IP: %s", "En la lista como %s (código %s)", "Conectando con el servidor de partidas...",
+      "El jugador 2 se está conectando...", "%s se está uniendo... %s", "Conectando con %s...",
+      "Entrando en la partida de %s... %s", "El puerto %s está ocupado", "No se pudo conectar (%s)",
       "El otro jugador tiene otra versión del juego", "El otro jugador tiene otros archivos del juego",
-      "Esa sala no existe", "No se pudo usar el servidor de salas",
+      "Esa partida ya no está abierta", "No se pudo usar el servidor de partidas",
       "Para usar un código falta el servidor en online.cfg", "Se cortó la conexión con el otro jugador",
       "Las partidas dejaron de coincidir: conexión cortada"},
-     {"Esperando al jugador 2...", "Unirse a una partida", "IP del otro jugador:", "Intro - Unirse     Esc - Volver",
-      "Esc - Volver"}},
+     {"Esperando al jugador 2...", "Esc - Volver", "Apodo: ", "Partidas abiertas", "Buscando partidas...",
+      "No hay partidas abiertas", "No se pudo conectar con el servidor de partidas", "Unirse por IP: ",
+      "Intro - Elegir     Esc - Volver"}},
     {"english",
-     {"Your IP: %s", "Room code: %s", "Connecting to the room server...", "Player 2 is connecting...",
-      "Player 2 is joining... %s", "Connecting to %s...", "Joining the game... %s", "Port %s is in use",
+     {"Your IP: %s", "Listed as %s (code %s)", "Connecting to the game server...", "Player 2 is connecting...",
+      "%s is joining... %s", "Connecting to %s...", "Joining %s's game... %s", "Port %s is in use",
       "Could not connect (%s)", "The other player has another version of the game",
-      "The other player has different game files", "That room does not exist", "Could not use the room server",
+      "The other player has different game files", "That game is no longer open", "Could not use the game server",
       "A code needs the server in online.cfg", "The connection with the other player was lost",
       "The two games stopped matching: disconnected"},
-     {"Waiting for player 2...", "Join a game", "The other player's IP:", "Enter - Join     Esc - Back",
-      "Esc - Back"}},
+     {"Waiting for player 2...", "Esc - Back", "Nickname: ", "Open games", "Looking for games...", "No open games",
+      "Could not reach the game server", "Join by IP: ", "Enter - Choose     Esc - Back"}},
     {"catala",
-     {"La teva IP: %s", "Codi de la sala: %s", "Connectant amb el servidor de sales...",
-      "El jugador 2 s'està connectant...", "El jugador 2 s'està unint... %s", "Connectant amb %s...",
-      "Unint-se a la partida... %s", "El port %s està ocupat", "No s'ha pogut connectar (%s)",
+     {"La teva IP: %s", "A la llista com a %s (codi %s)", "Connectant amb el servidor de partides...",
+      "El jugador 2 s'està connectant...", "%s s'està unint... %s", "Connectant amb %s...",
+      "Entrant a la partida de %s... %s", "El port %s està ocupat", "No s'ha pogut connectar (%s)",
       "L'altre jugador té una altra versió del joc", "L'altre jugador té altres fitxers del joc",
-      "Aquesta sala no existeix", "No s'ha pogut fer servir el servidor de sales",
+      "Aquesta partida ja no està oberta", "No s'ha pogut fer servir el servidor de partides",
       "Per fer servir un codi cal el servidor a online.cfg", "S'ha perdut la connexió amb l'altre jugador",
       "Les partides han deixat de coincidir: desconnectat"},
-     {"Esperant el jugador 2...", "Unir-se a una partida", "IP de l'altre jugador:", "Intro - Unir-se     Esc - Tornar",
-      "Esc - Tornar"}},
+     {"Esperant el jugador 2...", "Esc - Tornar", "Àlies: ", "Partides obertes", "Buscant partides...",
+      "No hi ha partides obertes", "No s'ha pogut connectar amb el servidor de partides", "Unir-se per IP: ",
+      "Intro - Triar     Esc - Tornar"}},
     {"galego",
-     {"A túa IP: %s", "Código da sala: %s", "Conectando co servidor de salas...", "O xogador 2 estase conectando...",
-      "O xogador 2 estase unindo... %s", "Conectando con %s...", "Uníndose á partida... %s",
-      "O porto %s está ocupado", "Non se puido conectar (%s)", "O outro xogador ten outra versión do xogo",
-      "O outro xogador ten outros ficheiros do xogo", "Esa sala non existe", "Non se puido usar o servidor de salas",
+     {"A túa IP: %s", "Na lista como %s (código %s)", "Conectando co servidor de partidas...",
+      "O xogador 2 estase conectando...", "%s estase unindo... %s", "Conectando con %s...",
+      "Entrando na partida de %s... %s", "O porto %s está ocupado", "Non se puido conectar (%s)",
+      "O outro xogador ten outra versión do xogo", "O outro xogador ten outros ficheiros do xogo",
+      "Esa partida xa non está aberta", "Non se puido usar o servidor de partidas",
       "Para usar un código falta o servidor en online.cfg", "Perdeuse a conexión co outro xogador",
       "As partidas deixaron de coincidir: desconectado"},
-     {"Agardando polo xogador 2...", "Unirse a unha partida", "IP do outro xogador:", "Intro - Unirse     Esc - Volver",
-      "Esc - Volver"}},
+     {"Agardando polo xogador 2...", "Esc - Volver", "Alcume: ", "Partidas abertas", "Buscando partidas...",
+      "Non hai partidas abertas", "Non se puido conectar co servidor de partidas", "Unirse por IP: ",
+      "Intro - Escoller     Esc - Volver"}},
     {"portuguese",
-     {"O seu IP: %s", "Código da sala: %s", "Conectando com o servidor de salas...", "O jogador 2 está conectando...",
-      "O jogador 2 está entrando... %s", "Conectando com %s...", "Entrando na partida... %s",
-      "A porta %s está ocupada", "Não foi possível conectar (%s)", "O outro jogador tem outra versão do jogo",
-      "O outro jogador tem outros arquivos do jogo", "Essa sala não existe",
-      "Não foi possível usar o servidor de salas", "Para usar um código falta o servidor em online.cfg",
-      "A conexão com o outro jogador caiu", "As partidas deixaram de coincidir: desconectado"},
-     {"Esperando o jogador 2...", "Entrar numa partida", "IP do outro jogador:", "Enter - Entrar     Esc - Voltar",
-      "Esc - Voltar"}},
+     {"O seu IP: %s", "Na lista como %s (código %s)", "Conectando com o servidor de partidas...",
+      "O jogador 2 está conectando...", "%s está entrando... %s", "Conectando com %s...",
+      "Entrando na partida de %s... %s", "A porta %s está ocupada", "Não foi possível conectar (%s)",
+      "O outro jogador tem outra versão do jogo", "O outro jogador tem outros arquivos do jogo",
+      "Essa partida já não está aberta", "Não foi possível usar o servidor de partidas",
+      "Para usar um código falta o servidor em online.cfg", "A conexão com o outro jogador caiu",
+      "As partidas deixaram de coincidir: desconectado"},
+     {"Esperando o jogador 2...", "Esc - Voltar", "Apelido: ", "Partidas abertas", "Procurando partidas...",
+      "Não há partidas abertas", "Não foi possível conectar com o servidor de partidas", "Entrar por IP: ",
+      "Enter - Escolher     Esc - Voltar"}},
     {"italiano",
-     {"Il tuo IP: %s", "Codice della stanza: %s", "Connessione al server delle stanze...",
-      "Il giocatore 2 si sta connettendo...", "Il giocatore 2 sta entrando... %s", "Connessione a %s...",
-      "Ingresso nella partita... %s", "La porta %s è occupata", "Impossibile connettersi (%s)",
+     {"Il tuo IP: %s", "In lista come %s (codice %s)", "Connessione al server delle partite...",
+      "Il giocatore 2 si sta connettendo...", "%s sta entrando... %s", "Connessione a %s...",
+      "Ingresso nella partita di %s... %s", "La porta %s è occupata", "Impossibile connettersi (%s)",
       "L'altro giocatore ha un'altra versione del gioco", "L'altro giocatore ha altri file del gioco",
-      "Questa stanza non esiste", "Impossibile usare il server delle stanze",
+      "Questa partita non è più aperta", "Impossibile usare il server delle partite",
       "Per usare un codice serve il server in online.cfg", "Connessione con l'altro giocatore persa",
       "Le partite non coincidono più: disconnesso"},
-     {"In attesa del giocatore 2...", "Entra in una partita", "IP dell'altro giocatore:",
-      "Invio - Entra     Esc - Indietro", "Esc - Indietro"}},
+     {"In attesa del giocatore 2...", "Esc - Indietro", "Soprannome: ", "Partite aperte", "Ricerca partite...",
+      "Nessuna partita aperta", "Impossibile raggiungere il server delle partite", "Entra per IP: ",
+      "Invio - Scegli     Esc - Indietro"}},
     {"france",
-     {"Ton IP : %s", "Code du salon : %s", "Connexion au serveur de salons...", "Le joueur 2 se connecte...",
-      "Le joueur 2 rejoint la partie... %s", "Connexion à %s...", "Connexion à la partie... %s",
-      "Le port %s est occupé", "Connexion impossible (%s)", "L'autre joueur a une autre version du jeu",
-      "L'autre joueur a d'autres fichiers du jeu", "Ce salon n'existe pas", "Impossible d'utiliser le serveur de salons",
+     {"Ton IP : %s", "Dans la liste comme %s (code %s)", "Connexion au serveur de parties...",
+      "Le joueur 2 se connecte...", "%s rejoint la partie... %s", "Connexion à %s...",
+      "Connexion à la partie de %s... %s", "Le port %s est occupé", "Connexion impossible (%s)",
+      "L'autre joueur a une autre version du jeu", "L'autre joueur a d'autres fichiers du jeu",
+      "Cette partie n'est plus ouverte", "Impossible d'utiliser le serveur de parties",
       "Un code demande le serveur dans online.cfg", "Connexion perdue avec l'autre joueur",
       "Les parties ne correspondent plus : déconnecté"},
-     {"En attente du joueur 2...", "Rejoindre une partie", "IP de l'autre joueur :",
-      "Entrée - Rejoindre     Esc - Retour", "Esc - Retour"}},
+     {"En attente du joueur 2...", "Esc - Retour", "Pseudo : ", "Parties ouvertes", "Recherche de parties...",
+      "Aucune partie ouverte", "Impossible de joindre le serveur de parties", "Rejoindre par IP : ",
+      "Entrée - Choisir     Esc - Retour"}},
 };
 
 const Language& language(const std::string& name) {
@@ -112,15 +125,28 @@ std::string net_text(fx::net::Text id, const std::string& lang) {
     return language(lang.empty() ? current_language() : lang).net[static_cast<int>(id)];
 }
 
-// --- Saved addresses (online.cfg, next to opciones.dat) ----------------------------------------
-// ip=      the last address typed to join
-// servidor= a relay server (address[:port]) for room codes; empty: direct only
+// What is being played, in the game's own words (its lng files).
+std::string mode_name(int mode, int level) {
+    switch (mode) {
+        case 0: return textos[11];  // personalizado
+        case 1: return textos[7];   // locura
+        case 2: return level > 0 ? textos[8] + " - " + textos[53] + " " + itoa(level) : textos[8];  // aventura
+        case 3: return textos[10];  // safari
+        default: return "?";
+    }
+}
+
+// --- online.cfg (next to opciones.dat) -----------------------------------------------------------
+// apodo=    this player's nickname
+// ip=       the last address typed to join
+// servidor= the game server (address[:port]); empty: the one the game was built with
 
 struct Config {
-    std::string ip, server;
+    std::string nick, ip, server;
 };
 
 constexpr const char* kConfigFile = "./online.cfg";
+constexpr size_t kNickChars = 16;
 
 Config read_config() {
     Config c;
@@ -133,6 +159,7 @@ Config read_config() {
         if (end == std::string::npos) end = text.size();
         std::string line = text.substr(pos, end - pos);
         if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.starts_with("apodo=")) c.nick = line.substr(6);
         if (line.starts_with("ip=")) c.ip = line.substr(3);
         if (line.starts_with("servidor=")) c.server = line.substr(9);
         pos = end + 1;
@@ -140,14 +167,33 @@ Config read_config() {
     return c;
 }
 
+// online.cfg is this machine's own: not written while replaying a host's
+// journal (the host's typing would end up in it).
 void write_config(const Config& c) {
-    const std::string text = "ip=" + c.ip + "\nservidor=" + c.server + "\n";
+    if (fx::net::replaying()) return;
+    const std::string text = "apodo=" + c.nick + "\nip=" + c.ip + "\nservidor=" + c.server + "\n";
     fx::write_file(fx::resolve(kConfigFile), text.data(), text.size());
 }
+
+std::string server_of(const Config& c) { return c.server.empty() ? std::string(PIXPANG_DEFAULT_SERVER) : c.server; }
 
 std::string trim(const std::string& s) {
     const size_t a = s.find_first_not_of(' '), b = s.find_last_not_of(' ');
     return a == std::string::npos ? std::string() : s.substr(a, b - a + 1);
+}
+
+// Somebody who never chose a nickname still needs one.
+std::string nick_of(const Config& c) {
+    return c.nick.empty() ? "PiX" + itoa(time() % 1000) : c.nick;
+}
+
+fx::net::Me me(const Config& c) {
+    fx::net::Me m;
+    m.nick = nick_of(c);
+    m.language = current_language();
+    m.control = ops.p1_control == 2 ? 2 : 0;
+    m.window = !full_screen;
+    return m;
 }
 
 // --- Pictures ----------------------------------------------------------------------------------
@@ -198,6 +244,28 @@ int online_button() {
 // The main menu's other buttons check `elegido` against their own number.
 constexpr int kOnlineButton = 50;
 
+// --- The second player's view of the HUD ----------------------------------------------------
+// On the guest's screen the two players' corners of the HUD (marcadores())
+// swap places, so each player sees themselves on the left. Only the drawing
+// changes: the game is the same one on both machines.
+
+bool guest_view() { return fx::net::active() && !fx::net::is_host() && players == 3; }
+
+int hud_mirror_process(const fx::Process& p) {
+    if (!guest_view()) return 0;
+    const fx::TypeId t = p.type();
+    if (t == fx::type_of<Vidap1>() || t == fx::type_of<Vidap2>()) return 2;  // the faces still look inwards
+    if (t == fx::type_of<Armap1>() || t == fx::type_of<Armap2>()) return 1;
+    if (t == fx::type_of<Grafico>() && p.y == 560 && (p.x == 234 || p.x == 566)) return 1;  // the weapons' frames
+    return 0;
+}
+
+// The players' names, points and lives along the bottom (the level number, in
+// the middle, stays).
+bool hud_mirror_text(int x, int y, int align) {
+    return guest_view() && y >= 515 && (align == 0 || align == 2) && (x < 300 || x > 500);
+}
+
 }  // namespace
 
 // --- Shared with the translated code -----------------------------------------------------------
@@ -225,6 +293,11 @@ bool key_p2(int code) {
     return key(code);
 }
 
+std::string online_name(int player, const std::string& otherwise) {
+    if (!p2_online || !fx::net::active()) return otherwise;
+    return fx::net::player_name(player);
+}
+
 void setup_online() {
     fx::net::Look look;
     look.font = "./fnt/textos.fnt";
@@ -232,6 +305,7 @@ void setup_online() {
     look.background = "./cosas/pixpang2.png";
     look.text = net_text;
     fx::net::set_look(std::move(look));
+    fx::render::set_mirror({400, hud_mirror_process, hud_mirror_text});
 }
 
 // --- The screens -------------------------------------------------------------------------------
@@ -248,7 +322,13 @@ fx::Task Int3online::run() {
     // The addresses and how it goes are drawn by the engine (net.cpp): a
     // joining machine replays this screen, so it only acts on active(), which
     // turns true on the same frame on both machines.
-    fx::net::host(fx::net::kDefaultPort, read_config().server);
+    Config config = read_config();
+    if (config.nick.empty()) {  // keeps the nickname it is listed with from now on
+        config.nick = nick_of(config);
+        write_config(config);
+    }
+    fx::net::set_status_place(300);
+    fx::net::host(fx::net::kDefaultPort, server_of(config), {nick_of(config), modo_juego, modo_juego == 2 ? mundo + 1 : 0});
     for (;;) {
         if (fx::net::active()) {
             delete_text(all_text);
@@ -315,9 +395,20 @@ fx::Task Int3_cuadroonline::run() {  // like Int3_cuadrosalir, on the other side
     spawn<Int3unirse>();
 }
 
+// The list of open games, plus the nickname and joining by address. The game
+// sees the list through the journal (net.cpp), so this screen replays the
+// same way on another machine if this one hosts later.
 fx::Task Int3unirse::run() {
+    constexpr int kShown = 5;  // games listed at once (the newest)
+    constexpr int kNickY = 180, kGamesY = 262, kGameStep = 34, kIpY = 440;
     Config config = read_config();
-    int entry_text = 0;
+    std::string nick = nick_of(config);
+    enum { kNone, kEditNick, kEditIp };
+    int row = 1;  // 0 the nickname, 1..games the games, then the address
+    int editing = kNone;
+    std::string typing;  // not the game's `entry`: this screen is not part of the game
+    int frames = 0;
+    std::vector<int> texts;
 
     co_await frame(retraso);
     let_me_alone();
@@ -325,22 +416,78 @@ fx::Task Int3unirse::run() {
     mouse.graph = 0;
     set_text_color(color_texto[0]);
     write(fnt1, 400, 130, 4, "Online");
-    write(fnt1, 400, 200, 4, word(W::JoinTitle));
-    write(fnt1, 400, 240, 4, word(W::AskAddress));
-    write(fnt1, 400, 520, 4, word(W::JoinKeys));
-    entry = config.ip;
+    write(fnt1, 400, 225, 4, word(W::Games));
+    write(fnt1, 400, 520, 4, word(W::ChooseKeys));
+    fx::net::set_status_place(475);
+    graph = 702;  // the menus' marker
+    x = 25;
     while (key(_enter)) co_await frame();
     for (;;) {
-        // Typing, like the game's own input() process. How the connection goes
-        // is drawn below by the engine; once connected, this machine starts
-        // the game over in place and this screen is gone.
-        if (entry_text) delete_text(entry_text);
-        entry_text = write(fnt1, 400, 275, 4, entry + prompt);
-        if (scan_code == _backspace) entry = substr(entry, 0, -2);
-        scan_code = 0;
-        if (ascii >= 32 && ascii < 127 && entry.size() < 40) {
-            entry += chr(ascii);
-            ascii = 0;
+        if (frames++ % 300 == 0) fx::net::refresh_games(server_of(config));  // every 5 seconds
+
+        // The newest games first.
+        std::vector<fx::net::Game> games(fx::net::games().rbegin(), fx::net::games().rend());
+        if (games.size() > kShown) games.resize(kShown);
+        const int count = static_cast<int>(games.size());
+        const int ip_row = count + 1;
+        if (editing == kNone) row = std::clamp(row, 0, ip_row);
+
+        for (int t : texts) delete_text(t);
+        texts.clear();
+        const std::string typed = typing + prompt;
+        texts.push_back(write(fnt1, 50, kNickY, 3, word(W::Nick) + (editing == kEditNick ? typed : nick)));
+        for (int i = 0; i < count; ++i)
+            texts.push_back(write(fnt1, 50, kGamesY + kGameStep * i, 3,
+                                  games[i].nick + "  -  " + mode_name(games[i].mode, games[i].level)));
+        if (count == 0) {
+            const fx::net::ListStatus st = fx::net::games_status();
+            const std::string why = st == fx::net::ListStatus::Failed ? word(W::ServerDown)
+                                    : st == fx::net::ListStatus::Ready ? word(W::NoGames)
+                                                                       : word(W::Searching);
+            texts.push_back(write(fnt1, 400, kGamesY, 4, why));
+        }
+        texts.push_back(write(fnt1, 50, kIpY, 3, word(W::JoinIp) + (editing == kEditIp ? typed : config.ip)));
+        if (editing == kEditNick) row = 0;
+        if (editing == kEditIp) row = ip_row;
+        y = row == 0 ? kNickY : row == ip_row ? kIpY : kGamesY + kGameStep * (row - 1);
+
+        if (editing != kNone) {
+            // Typing, like the game's own input() process.
+            if (scan_code == _backspace) typing = substr(typing, 0, -2);
+            scan_code = 0;
+            const size_t limit = editing == kEditNick ? kNickChars : 40;
+            if (ascii >= 32 && ascii != 127 && static_cast<size_t>(len(typing)) < limit) {
+                typing += chr(ascii);
+                ascii = 0;
+            }
+            if (key(_esc)) {
+                while (key(_esc)) co_await frame();
+                editing = kNone;
+            } else if (key(_enter)) {
+                while (key(_enter)) co_await frame();
+                const std::string value = trim(typing);
+                if (editing == kEditNick) {
+                    if (!value.empty()) nick = config.nick = value;
+                    write_config(config);
+                } else if (!value.empty()) {
+                    config.ip = value;
+                    config.nick = nick;
+                    write_config(config);
+                    fx::net::join(value, server_of(config), me(config));
+                }
+                editing = kNone;
+            }
+            co_await frame();
+            continue;
+        }
+
+        if (key(_up) && row > 0) {
+            while (key(_up)) co_await frame();
+            row--;
+        }
+        if (key(_down) && row < ip_row) {
+            while (key(_down)) co_await frame();
+            row++;
         }
         if (key(_esc)) {
             while (key(_esc)) co_await frame();
@@ -352,15 +499,19 @@ fx::Task Int3unirse::run() {
         }
         if (key(_enter)) {
             while (key(_enter)) co_await frame();
-            const std::string typed = trim(entry);
-            if (!typed.empty()) {
-                config.ip = typed;
+            if (row == 0) {
+                editing = kEditNick;
+                typing = nick;
+            } else if (row == ip_row) {
+                editing = kEditIp;
+                typing = config.ip;
+            } else {
+                // Once connected this machine starts the game over in place
+                // and this screen is gone.
+                const fx::net::Game& game = games[row - 1];
+                config.nick = nick;
                 write_config(config);
-                fx::net::Me me;
-                me.language = current_language();
-                me.control = ops.p1_control == 2 ? 2 : 0;
-                me.window = !full_screen;
-                fx::net::join(typed, config.server, me);
+                fx::net::join(game.code, server_of(config), me(config), game.nick);
             }
         }
         co_await frame();

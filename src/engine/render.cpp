@@ -69,13 +69,22 @@ void set_clip(int region) {
     SDL_SetRenderClipRect(g_renderer, &rect);
 }
 
-void draw_process(Process& p, int dx = 0, int dy = 0) {
+render::Mirror g_mirror;
+
+// `screen`: a process drawn straight on the screen (not inside a scroll), which
+// the view mirror applies to.
+void draw_process(Process& p, int dx = 0, int dy = 0, bool screen = false) {
     Map* m = map(p.file, p.graph);
     if (!m) return;
     const bool uniform = p.size_x == 100 && p.size_y == 100;
-    const int px = p.resolution ? p.x / p.resolution : p.x;
+    int px = p.resolution ? p.x / p.resolution : p.x;
     const int py = p.resolution ? p.y / p.resolution : p.y;
-    render::draw_map(*m, px + dx, py + dy, p.angle, uniform ? p.size : p.size_x, uniform ? p.size : p.size_y, p.flags,
+    int flags = p.flags;
+    if (const int how = screen && g_mirror.process ? g_mirror.process(p) : 0) {
+        px = 2 * g_mirror.axis - px;
+        if (how == 2) flags ^= 1;
+    }
+    render::draw_map(*m, px + dx, py + dy, p.angle, uniform ? p.size : p.size_x, uniform ? p.size : p.size_y, flags,
                      p.alpha, p.region);
 }
 
@@ -187,7 +196,7 @@ void compose() {
 
     for (const Item& it : items) {
         switch (it.kind) {
-            case kProcess: draw_process(*it.proc); break;
+            case kProcess: draw_process(*it.proc, 0, 0, true); break;
             case kText:
                 SDL_SetRenderClipRect(g_renderer, nullptr);
                 text::draw(it.n);
@@ -439,6 +448,9 @@ void draw_frame() {
 }
 
 void set_overlay(void (*draw)()) { g_overlay = draw; }
+
+void set_mirror(Mirror m) { g_mirror = m; }
+const Mirror& mirror() { return g_mirror; }
 
 void reset() {
     g_regions = {};

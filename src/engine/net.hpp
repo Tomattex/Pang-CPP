@@ -12,7 +12,8 @@
 //   --net host[:port]          wait for a player as soon as the game starts (and
 //                              again after every session)
 //   --net join:<target>        join (an address[:port], or a room code)
-//   --net-relay <server[:port]> relay server for room codes
+//   --net-server <server[:port]> game server (tools/server.cpp): lists the
+//                              game, and room codes join through it
 //   --net-log <file>           state fingerprints, for debugging
 #include <cstdint>
 #include <optional>
@@ -25,24 +26,49 @@
 namespace fx::net {
 
 inline constexpr uint16_t kDefaultPort = 7777;       // direct connections
-inline constexpr uint16_t kDefaultRelayPort = 7778;  // relay server
+inline constexpr uint16_t kDefaultServerPort = 7778;  // game server (list of games and bridge)
 
 // --- What the game's screens call --------------------------------------------------
 // While this machine catches up with a host these do nothing: the calls then
 // come from the host's past, not from this player.
 
-// Waits for a second player on `port` and, when `relay_server` is not empty,
-// also in a room on that relay server (for players who cannot open ports).
-void host(uint16_t port, const std::string& relay_server);
+// How a hosted game shows in the game server's list.
+struct Listing {
+    std::string nick;
+    int mode = 0, level = 0;  // modo_juego, and the level when it means something
+};
+// Waits for a second player on `port` and, when `server` is not empty, also
+// lists the game there (players join it through the server: no ports to open).
+void host(uint16_t port, const std::string& server, const Listing& listing);
 
 // This machine's player, when it joins someone else's game.
 struct Me {
+    std::string nick;
     std::string language;  // lng file name: each player reads the texts in their own
     int control = 0;       // 0 keyboard, 2 joystick
     bool window = true;    // this machine's window mode (the host's options don't apply)
 };
-// Joins `target`: an address[:port], or a room code on `relay_server`.
-void join(const std::string& target, const std::string& relay_server, const Me& me);
+// Joins `target`: an address[:port], or a room code on `server`. `label` is
+// what the screen calls it meanwhile ("" = the address).
+void join(const std::string& target, const std::string& server, const Me& me, const std::string& label = {});
+
+// The games open on `server`, asked for in the background. What the game sees
+// of the answer goes into the journal (a replay sees the same list), and
+// during a session there is no list.
+struct Game {
+    std::string code, nick;
+    int mode = 0, level = 0;
+};
+void refresh_games(const std::string& server);
+enum class ListStatus { Idle, Loading, Ready, Failed };
+ListStatus games_status();
+const std::vector<Game>& games();
+
+// During a session, the players' nicknames (0 the host, 1 the guest).
+const std::string& player_name(int player);
+
+// Where the online status lines go on screen (their first line's y).
+void set_status_place(int y);
 
 // Stops waiting or connecting.
 void cancel();
@@ -56,18 +82,18 @@ Status status();
 // language) and the look (its font and title picture).
 enum class Text {
     YourAddress,     // %s = addresses
-    RoomCode,        // %s = code
-    RelayConnecting,
+    Listed,          // %s = nickname, %s = room code
+    ServerConnecting,
     PeerConnecting,
-    PeerJoining,     // %s = percent
-    Connecting,      // %s = address
-    Joining,         // %s = percent
+    PeerJoining,     // %s = nickname, %s = percent
+    Connecting,      // %s = address or nickname
+    Joining,         // %s = nickname, %s = percent
     ErrorPort,       // %s = port
     ErrorConnect,    // %s = detail
     ErrorVersion,
     ErrorData,
     ErrorRoom,
-    ErrorRelay,
+    ErrorServer,
     ErrorNoServer,
     ErrorLost,
     Desync,
@@ -90,6 +116,7 @@ struct Catchup {
     journal::Boot boot;
     std::vector<journal::Run> runs;
     std::vector<uint64_t> hashes;
+    std::vector<journal::Event> events;
     int start = 0;  // the frame both run together from (= the journal's length)
 };
 // Once per frame, before it runs: moves the connection along. Returns the
@@ -100,10 +127,17 @@ std::optional<Catchup> poll();
 // closed).
 bool catching_up(int done, int total, bool& quit);
 void catch_up_failed();  // the replayed game did not match the host's
+// A journal event of this module's, replayed at its frame.
+void apply_event(const journal::Event& e);
 void begin(int frame);   // caught up: the session runs from `frame`
 
-bool active();  // a session is running
+// A session is running. While catching up these answer what the host's game
+// saw at that frame (its sessions with other players included).
+bool active();
 bool is_host();
+// Catching up with a host's journal: the game is re-running the host's past,
+// so it must not write this machine's own files.
+bool replaying();
 int guest_control();  // the second player's devices: 0 keyboard, 2 joystick
 // This machine's own language and window mode once it joined someone's game.
 const std::string& own_language();  // "" = the game's

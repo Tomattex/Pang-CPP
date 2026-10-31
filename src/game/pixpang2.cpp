@@ -683,9 +683,10 @@ fx::Task Marcadores::run() {
             spawn<Grafico>(234, 560, 402, -1, 0, 0);
             spawn<Grafico>(566, 560, 402, -1, 0, 0);
         }
-        write(0, 100, 520, 0, textos[0]);
+        // (online) the players' nicknames instead of "Jugador 1/2"
+        write(0, 100, 520, 0, online_name(0, textos[0]));
         write_int(0, 115, 528, 0, &p1_puntos);
-        write(0, 700, 520, 2, textos[1]);
+        write(0, 700, 520, 2, online_name(1, textos[1]));
         write_int(0, 660, 528, 2, &p2_puntos);
     }
     spawn<Escenario>();

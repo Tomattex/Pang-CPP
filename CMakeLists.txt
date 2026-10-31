@@ -9,18 +9,39 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)  # used by tools/compile.bat
 
-# --- Relay server (online play) ------------------------------------------------
-# A small standalone program with no SDL, so it also builds on a Linux server:
-#   cmake -S . -B build-relay -DPIXPANG_RELAY_ONLY=ON && cmake --build build-relay
-option(PIXPANG_RELAY_ONLY "Build only the online relay server" OFF)
-add_executable(pixpang-relay src/tools/relay.cpp src/engine/socket.cpp)
-target_include_directories(pixpang-relay PRIVATE src)
+# --- Game server (online play) -------------------------------------------------
+# The list of open games and the bridge between players. A small standalone
+# program with no SDL, so it also builds on a Linux server:
+#   cmake -S . -B build-server -DPIXPANG_SERVER_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+#   cmake --build build-server
+option(PIXPANG_SERVER_ONLY "Build only the game server" OFF)
+option(PIXPANG_SANITIZE "Build the game server with AddressSanitizer (testing)" OFF)
+add_executable(pixpang-server src/tools/server.cpp src/engine/socket.cpp)
+target_include_directories(pixpang-server PRIVATE src)
 if(WIN32)
-    target_link_libraries(pixpang-relay PRIVATE ws2_32 iphlpapi)
+    target_link_libraries(pixpang-server PRIVATE ws2_32 iphlpapi)
 endif()
-if(PIXPANG_RELAY_ONLY)
+if(MSVC)
+    target_compile_options(pixpang-server PRIVATE /W4 /permissive- /utf-8 /EHsc)
+else()
+    target_compile_options(pixpang-server PRIVATE -Wall -Wextra)
+endif()
+if(PIXPANG_SANITIZE)
+    if(MSVC)
+        target_compile_options(pixpang-server PRIVATE /fsanitize=address /Zi)
+        target_link_options(pixpang-server PRIVATE /INCREMENTAL:NO /DEBUG)
+    else()
+        target_compile_options(pixpang-server PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+        target_link_options(pixpang-server PRIVATE -fsanitize=address,undefined)
+    endif()
+endif()
+if(PIXPANG_SERVER_ONLY)
     return()
 endif()
+
+# The game server the Online screen uses when online.cfg names none
+# (address[:port]), e.g. -DPIXPANG_DEFAULT_SERVER=pang.example.com
+set(PIXPANG_DEFAULT_SERVER "" CACHE STRING "Game server used when online.cfg names none")
 
 include(FetchContent)
 

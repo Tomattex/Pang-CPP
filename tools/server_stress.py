@@ -1,0 +1,353 @@
+# Load test for pixpang-server (src/tools/server.cpp): simulated clients doing
+# everything a client can do, plus misbehaving ones, while the server's memory
+# and open handles are sampled. Runs on the same machine as the server: every
+# simulated client uses its own 127.x.y.z address, so the per-address limits
+# are exercised too.
+#
+#   python tools/server_stress.py <port> <seconds> <workers> [--pid N] [--report out.csv]
+#
+# Exits with 1 if a check failed or the server ended with more handles open
+# than it started with.
+import argparse
+import os
+import random
+import socket
+import sys
+import threading
+import time
+from collections import Counter
+
+ap = argparse.ArgumentParser()
+ap.add_argument("port", type=int)
+ap.add_argument("seconds", type=float)
+ap.add_argument("workers", type=int)
+ap.add_argument("--pid", type=int, help="the server's process, to sample its memory and handles")
+ap.add_argument("--report", help="CSV with the samples")
+args = ap.parse_args()
+PORT, SECONDS, WORKERS = args.port, args.seconds, args.workers
+
+lock = threading.Lock()
+stats = Counter()
+failures = []
+
+
+def note(key, n=1):
+    with lock:
+        stats[key] += n
+
+
+def fail(what):
+    with lock:
+        failures.append(what)
+        stats["FAIL"] += 1
+
+
+class Line:
+    def __init__(self, src, timeout=15):
+        self.s = socket.socket()
+        self.s.settimeout(timeout)
+        self.s.bind((src, 0))
+        self.s.connect(("127.0.0.1", PORT))
+        self.buf = b""
+
+    def send(self, data):
+        self.s.sendall(data if isinstance(data, bytes) else data.encode())
+
+    def line(self):
+        while b"\n" not in self.buf:
+            d = self.s.recv(65536)
+            if not d:
+                raise EOFError
+            self.buf += d
+        line, self.buf = self.buf.split(b"\n", 1)
+        return line.decode("utf-8", "replace")
+
+    def closed_within(self, seconds):
+        self.s.settimeout(seconds)
+        try:
+            while True:
+                d = self.s.recv(65536)
+                if not d:
+                    return True
+        except (socket.timeout, TimeoutError):
+            return False
+        except OSError:
+            return True
+
+    def close(self, abrupt=False):
+        if abrupt:  # RST instead of a goodbye
+            self.s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, b"\x01\x00\x00\x00\x00\x00\x00\x00")
+        self.s.close()
+
+
+def stream(seed, n):
+    return random.Random(seed).randbytes(n)
+
+
+def host_room(src, nick="h"):
+    h = Line(src)
+    h.send(f"PXSERVER 1 HOST\t{nick}\t2\t5\n")
+    room = h.line()
+    if not room.startswith("ROOM "):
+        raise RuntimeError("host got " + room)
+    return h, room[5:]
+
+
+def do_list(src):
+    c = Line(src)
+    c.send("PXSERVER 1 LIST\n")
+    lines = []
+    while True:
+        try:
+            lines.append(c.line())
+        except EOFError:
+            break
+    c.close()
+    if not lines or lines[-1] != "END":
+        fail("list did not end with END: %r" % lines[-3:])
+    note("list")
+    return [l.split("\t") for l in lines if l.startswith("GAME\t")]
+
+
+def do_host_vanish(src):
+    h, code = host_room(src)
+    time.sleep(random.uniform(0, 2))
+    h.close(abrupt=random.random() < 0.5)
+    note("host_vanish")
+
+
+def pair(src_a, src_b, nick_a, nick_b):
+    h, code = host_room(src_a, nick_a)
+    if random.random() < 0.3:
+        if not any(g[1] == code for g in do_list(src_b)):
+            fail("room %s missing from the list" % code)
+    j = Line(src_b)
+    j.send(f"PXSERVER 1 JOIN\t{code}\t{nick_b}\n")
+    pj, ph = j.line(), h.line()
+    if pj != "PEER\t" + nick_a or ph != "PEER\t" + nick_b:
+        raise RuntimeError(f"bad PEER lines {pj!r} {ph!r}")
+    return h, j
+
+
+def transfer(a, b, n_ab, n_ba, slow_reader=False):
+    seed = random.randrange(1 << 30)
+    data_ab, data_ba = stream(seed, n_ab), stream(seed + 1, n_ba)
+    got = {}
+
+    def reader(sock, n, key, pre):
+        slow = slow_reader and key == "b"
+        buf = bytearray(pre)
+        sock.s.settimeout(60)
+        if slow:
+            time.sleep(5)
+        while len(buf) < n:
+            d = sock.s.recv(4096 if slow else min(65536, n - len(buf)))
+            if not d:
+                break
+            buf += d
+            if slow:
+                time.sleep(0.001)
+        got[key] = bytes(buf)
+
+    rb = threading.Thread(target=reader, args=(b, n_ab, "b", b.buf))
+    ra = threading.Thread(target=reader, args=(a, n_ba, "a", a.buf))
+    rb.start(), ra.start()
+
+    def writer(sock, data):
+        for i in range(0, len(data), 16384):
+            sock.s.sendall(data[i:i + 16384])
+            if random.random() < 0.05:
+                time.sleep(0.01)
+
+    wa = threading.Thread(target=writer, args=(a, data_ab))
+    wa.start()
+    writer(b, data_ba)
+    wa.join(), rb.join(), ra.join()
+    if got.get("b") != data_ab or got.get("a") != data_ba:
+        fail("relayed bytes differ (%d/%d, %d/%d)" % (len(got.get("b", b"")), n_ab, len(got.get("a", b"")), n_ba))
+
+
+def do_pair(srcs):
+    h, j = pair(srcs[0], srcs[1], "Ana%d" % random.randrange(99), "Bob ñ")
+    transfer(h, j, random.randint(1, 2_000_000), random.randint(1, 300_000))
+    first, second = (h, j) if random.random() < 0.5 else (j, h)
+    goodbye = random.random() < 0.5
+    if goodbye:
+        first.send(b"bye")
+    first.close(abrupt=not goodbye and random.random() < 0.5)
+    if goodbye:  # what one sends right before leaving still reaches the other
+        try:
+            second.s.settimeout(5)
+            got = second.buf
+            while len(got) < 3:
+                d = second.s.recv(16)
+                if not d:
+                    break
+                got += d
+            second.buf = b""
+            if got != b"bye":
+                fail("last bytes before leaving lost (%r)" % got)
+        except OSError as e:
+            fail("last bytes before leaving lost (%s)" % type(e).__name__)
+    if not second.closed_within(5):
+        fail("partner not closed after the other left")
+    second.close()
+    note("pair")
+
+
+def do_slow_reader(srcs):
+    h, j = pair(srcs[0], srcs[1], "fast", "slow")
+    transfer(h, j, 8_000_000, 1000, slow_reader=True)
+    h.close(), j.close()
+    note("slow_reader")
+
+
+def do_garbage(src):
+    c = Line(src)
+    c.send(random.randbytes(2000).replace(b"\n", b"x"))
+    if not c.closed_within(5):
+        fail("garbage not dropped")
+    c.close()
+    note("garbage")
+
+
+def do_idle(src):
+    c = Line(src)
+    if random.random() < 0.5:
+        c.send("PXSERVER 1 LI")  # half a line
+    if not c.closed_within(14):
+        fail("idle connection not dropped")
+    c.close()
+    note("idle")
+
+
+def do_join_bad(src):
+    c = Line(src)
+    c.send("PXSERVER 1 JOIN\tIOIO\tx\n")  # I and O are never in a code
+    line = c.line()
+    if not line.startswith("ERROR"):
+        fail("join to no room got " + line)
+    c.close()
+    note("join_bad")
+
+
+def do_waiting_host(src):
+    h, code = host_room(src, "wait")
+    for _ in range(random.randint(1, 4)):
+        time.sleep(1)
+        h.send("PING\n")
+    h.close()
+    note("waiting_host")
+
+
+def do_too_many(src):
+    # More connections than one address may have: the extra ones are closed at once.
+    socks = []
+    for _ in range(12):
+        try:
+            socks.append(Line(src, timeout=3))
+        except OSError:
+            pass
+    dropped = 0
+    for c in socks:
+        try:
+            c.send("PXSERVER 1 LIST\n")
+            c.line()
+        except (EOFError, OSError):
+            dropped += 1
+    for c in socks:
+        c.close()
+    if dropped < 4:
+        fail("per-address limit not applied (%d dropped)" % dropped)
+    note("too_many")
+
+
+SCENARIOS = [(do_list, 1), (do_host_vanish, 1), (do_pair, 2), (do_slow_reader, 2), (do_garbage, 1), (do_idle, 1),
+             (do_join_bad, 1), (do_waiting_host, 1), (do_too_many, 1)]
+WEIGHTS = [6, 4, 6, 1, 2, 1, 2, 2, 1]
+
+
+def worker(n):
+    deadline = time.time() + SECONDS
+    base = 1 + n * 3
+    while time.time() < deadline:
+        fn, k = random.choices(SCENARIOS, WEIGHTS)[0]
+        srcs = ["127.%d.%d.%d" % (10 + (base + i) // 60000, ((base + i) // 250) % 240, (base + i) % 250 + 1) for i in range(3)]
+        try:
+            fn(srcs if k == 2 else srcs[2])
+        except Exception as e:  # a connection the server refused counts too, but is reported
+            note("exception:" + type(e).__name__)
+
+
+# --- The server's memory (KB) and open handles -------------------------------------------------
+
+if sys.platform == "win32":
+    import ctypes
+    import ctypes.wintypes as wt
+
+    class PMC(ctypes.Structure):
+        _fields_ = [("cb", wt.DWORD), ("PageFaultCount", wt.DWORD), ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t), ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t), ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t), ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t), ("PrivateUsage", ctypes.c_size_t)]
+
+    def open_process(pid):
+        return ctypes.windll.kernel32.OpenProcess(0x1000 | 0x0400, False, pid)
+
+    def sample(h):  # private bytes, handles
+        pmc = PMC()
+        pmc.cb = ctypes.sizeof(PMC)
+        ctypes.windll.psapi.GetProcessMemoryInfo(h, ctypes.byref(pmc), pmc.cb)
+        handles = wt.DWORD()
+        ctypes.windll.kernel32.GetProcessHandleCount(h, ctypes.byref(handles))
+        return pmc.PrivateUsage // 1024, handles.value
+else:
+    def open_process(pid):
+        return pid
+
+    def sample(pid):  # resident memory, open descriptors
+        rss = 0
+        with open(f"/proc/{pid}/status") as f:
+            for line in f:
+                if line.startswith("VmRSS:"):
+                    rss = int(line.split()[1])
+        return rss, len(os.listdir(f"/proc/{pid}/fd"))
+
+
+proc = open_process(args.pid) if args.pid else None
+rows = [("t", "memory_kb", "handles", "phase")]
+t0 = time.time()
+if proc:
+    rows.append((0,) + sample(proc) + ("before",))
+threads = [threading.Thread(target=worker, args=(i,), daemon=True) for i in range(WORKERS)]
+for t in threads:
+    t.start()
+while any(t.is_alive() for t in threads):
+    time.sleep(5)
+    if proc:
+        rows.append((round(time.time() - t0),) + sample(proc) + ("load",))
+    if time.time() - t0 > SECONDS + 120:
+        break
+if proc:
+    for _ in range(6):  # quiet: every timeout has run out
+        time.sleep(5)
+        rows.append((round(time.time() - t0),) + sample(proc) + ("after",))
+if args.report:
+    with open(args.report, "w") as f:
+        for r in rows:
+            f.write(",".join(map(str, r)) + "\n")
+
+print("scenarios:", dict(sorted(stats.items())))
+print("failures:", len(failures))
+for x in failures[:15]:
+    print("  ", x)
+bad = bool(failures)
+if proc:
+    mem = rows[1:]
+    print("memory KB  before %s  peak %s  after %s" % (mem[0][1], max(r[1] for r in mem), mem[-1][1]))
+    print("handles    before %s  peak %s  after %s" % (mem[0][2], max(r[2] for r in mem), mem[-1][2]))
+    if mem[-1][2] > mem[0][2]:
+        print("handles left open")
+        bad = True
+sys.exit(1 if bad else 0)

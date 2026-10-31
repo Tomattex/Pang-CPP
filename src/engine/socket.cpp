@@ -1,5 +1,6 @@
 #include "engine/socket.hpp"
 
+#include <algorithm>
 #include <cstring>
 #include <utility>
 
@@ -19,6 +20,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <poll.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -51,6 +53,7 @@ void set_nodelay(Handle h) {
 }
 
 std::string g_error;
+bool g_accept_failed = false;
 
 void put_u32(std::vector<uint8_t>& v, uint32_t x) {
     for (int i = 0; i < 4; ++i) v.push_back(static_cast<uint8_t>(x >> (8 * i)));
@@ -82,8 +85,9 @@ void close(Handle h) {
 }
 
 std::string last_error() { return g_error; }
+bool accept_failed() { return g_accept_failed; }
 
-Handle listen_tcp(uint16_t port) {
+Handle listen_tcp(uint16_t port, int backlog) {
     if (!startup()) return kInvalid;
     const auto s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     const Handle h = static_cast<Handle>(s);
@@ -97,7 +101,7 @@ Handle listen_tcp(uint16_t port) {
     addr.sin_family = AF_INET;
     addr.sin_addr.s_addr = htonl(INADDR_ANY);
     addr.sin_port = htons(port);
-    if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 || ::listen(s, 4) != 0) {
+    if (bind(s, reinterpret_cast<sockaddr*>(&addr), sizeof addr) != 0 || ::listen(s, backlog > 0 ? backlog : SOMAXCONN) != 0) {
         g_error = "port " + std::to_string(port) + " in use";
         close(h);
         return kInvalid;
@@ -115,6 +119,7 @@ Handle accept_tcp(Handle listener, std::string* peer) {
 #endif
     const auto s = accept(static_cast<decltype(socket(0, 0, 0))>(listener), reinterpret_cast<sockaddr*>(&addr), &len);
     const Handle h = static_cast<Handle>(s);
+    g_accept_failed = h == kInvalid && !would_block();
     if (h == kInvalid) return kInvalid;
     set_nonblocking(h);
     set_nodelay(h);
@@ -220,6 +225,33 @@ void wait_readable(const std::vector<Handle>& handles, int ms) {
     select(top, &rd, nullptr, nullptr, &tv);
 }
 
+void poll(std::vector<Watch>& watches, int ms) {
+#ifdef _WIN32
+    std::vector<WSAPOLLFD> fds(watches.size());
+#else
+    std::vector<pollfd> fds(watches.size());
+#endif
+    for (size_t i = 0; i < watches.size(); ++i) {
+        fds[i].fd = static_cast<decltype(fds[i].fd)>(watches[i].h);
+        fds[i].events = static_cast<short>((watches[i].read ? POLLIN : 0) | (watches[i].write ? POLLOUT : 0));
+        fds[i].revents = 0;
+    }
+#ifdef _WIN32
+    if (fds.empty()) {
+        Sleep(static_cast<DWORD>(ms));
+        return;
+    }
+    WSAPoll(fds.data(), static_cast<ULONG>(fds.size()), ms);
+#else
+    ::poll(fds.data(), static_cast<nfds_t>(fds.size()), ms);
+#endif
+    for (size_t i = 0; i < watches.size(); ++i) {
+        watches[i].readable = (fds[i].revents & (POLLIN | POLLHUP)) != 0;
+        watches[i].writable = (fds[i].revents & POLLOUT) != 0;
+        watches[i].failed = (fds[i].revents & (POLLERR | POLLNVAL)) != 0;
+    }
+}
+
 std::vector<std::string> local_addresses() {
     std::vector<std::string> out;
 #ifdef _WIN32
@@ -266,7 +298,11 @@ std::vector<std::string> local_addresses() {
 Link::~Link() { reset(); }
 
 Link::Link(Link&& o) noexcept
-    : h_(std::exchange(o.h_, kInvalid)), broken_(o.broken_), in_(std::move(o.in_)), out_(std::move(o.out_)) {}
+    : h_(std::exchange(o.h_, kInvalid)),
+      broken_(o.broken_),
+      in_(std::move(o.in_)),
+      out_(std::move(o.out_)),
+      sent_(std::exchange(o.sent_, 0)) {}
 
 Link& Link::operator=(Link&& o) noexcept {
     if (this != &o) {
@@ -275,6 +311,7 @@ Link& Link::operator=(Link&& o) noexcept {
         broken_ = o.broken_;
         in_ = std::move(o.in_);
         out_ = std::move(o.out_);
+        sent_ = std::exchange(o.sent_, 0);
     }
     return *this;
 }
@@ -285,6 +322,7 @@ void Link::reset() {
     broken_ = false;
     in_.clear();
     out_.clear();
+    sent_ = 0;
 }
 
 void Link::send(uint8_t type, const std::vector<uint8_t>& payload) {
@@ -300,29 +338,38 @@ void Link::send_line(const std::string& line) {
 
 bool Link::flush() {
     if (!open()) return false;
-    while (!out_.empty()) {
-        const int n = send_some(h_, out_.data(), out_.size());
+    while (sent_ < out_.size()) {
+        const int n = send_some(h_, out_.data() + sent_, out_.size() - sent_);
         if (n < 0) {
             broken_ = true;
             return false;
         }
         if (n == 0) break;
-        out_.erase(out_.begin(), out_.begin() + n);
+        sent_ += static_cast<size_t>(n);
+    }
+    if (sent_ == out_.size()) {
+        out_.clear();
+        sent_ = 0;
+        if (out_.capacity() > (1u << 20)) out_.shrink_to_fit();  // after a large message
+    } else if (sent_ > 65536 && sent_ > out_.size() / 2) {
+        out_.erase(out_.begin(), out_.begin() + static_cast<std::ptrdiff_t>(sent_));
+        sent_ = 0;
     }
     return true;
 }
 
-bool Link::pump() {
+bool Link::pump(size_t max_read) {
     if (!flush()) return false;
     uint8_t buf[16384];
-    for (;;) {
-        const int n = recv_some(h_, buf, sizeof buf);
+    for (size_t read = 0; read < max_read;) {
+        const int n = recv_some(h_, buf, std::min(sizeof buf, max_read - read));
         if (n < 0) {
             broken_ = true;
             return false;
         }
         if (n == 0) break;
         in_.insert(in_.end(), buf, buf + n);
+        read += static_cast<size_t>(n);
     }
     return true;
 }

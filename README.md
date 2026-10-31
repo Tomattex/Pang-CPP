@@ -74,7 +74,7 @@ El juego acepta las mismas opciones que el original (`--nosound`, `--nomusic`, `
 |---|---|
 | `--shot captura.png --frames N` | guarda la pantalla del frame N y sale |
 | `--shot cap_#.png --frames 100,200-400/50` | guarda varios frames (`#` es el número de frame) y sale después del último |
-| `--keys 40:28,90:57:10` | mantiene apretada la tecla 28 (Enter) en los frames 40–45 y la 57 (espacio) en los 90–99 (`frame:código[:duración]`, códigos de Fénix) |
+| `--keys 40:28,90:57:10` | mantiene apretada la tecla 28 (Enter) en los frames 40–45 y la 57 (espacio) en los 90–99 (`frame:código[:duración[:ascii]]`, códigos de Fénix; con `ascii` además escribe ese carácter) |
 | `--mouse 40:200:300,45:200:300:1:3` | mueve el puntero a (200, 300) en el frame 40 y aprieta el botón izquierdo en los frames 45–47 (`frame:x:y[:botones[:duración]]`) |
 | `--seed N` | semilla fija para `rand()` |
 | `--fast` | sin esperar entre frames |
@@ -87,19 +87,24 @@ No existe en el original: es un extra que no cambia nada del juego cuando no se 
 
 - **Crear una partida**: en **Jugadores**, el control del jugador 2 tiene una opción más
   después del ayudante: **online** (la compu con flechas). Al tocar **JUGAR** aparece
-  "Esperando al jugador 2" con tu IP, y la partida empieza sola cuando el otro se une.
-  Para que te encuentren por internet hay que abrir el puerto TCP 7777 en el router (o
-  usar una red virtual tipo Radmin VPN o Hamachi, o el relay de más abajo).
-- **Unirse**: en el menú principal, el botón **Online** (arriba a la izquierda) pide la IP
-  del otro. Al darle Intro el juego se pone al día con el del host en un momento y aparecés
-  en su partida como jugador 2. La última IP queda guardada en `online.cfg`.
+  "Esperando al jugador 2", la partida queda publicada en la lista del servidor de partidas
+  con tu apodo y el modo, y empieza sola cuando alguien entra.
+- **Unirse**: en el menú principal, el botón **Online** (arriba a la izquierda) muestra las
+  partidas abiertas (se actualiza cada 5 segundos). Elegís una con las flechas e Intro, el juego
+  se pone al día con el del host en un momento y aparecés en su partida como jugador 2.
+- **Apodo**: arriba en esa misma pantalla (Intro para cambiarlo). Se guarda en `online.cfg` y
+  es lo que ven los demás en la lista y en el marcador.
+- **Por IP**: abajo en esa pantalla se puede escribir la IP de alguien en vez de usar la lista
+  (para una LAN, o sin servidor; el host necesita el puerto TCP 7777 abierto).
 
 Nadie reinicia el juego. Quien crea la partida es el jugador 1 y maneja los menús; el otro
 juega con su teclado (flechas, Ctrl/espacio, Z) o su joystick, ve los textos en su idioma y
-mantiene su ventana o pantalla completa.
+mantiene su ventana o pantalla completa. En la pantalla del invitado el marcador va invertido:
+cada uno se ve a sí mismo a la izquierda (solo cambia el dibujo, la partida es la misma).
 
 Cómo funciona: el juego anota desde que arranca todo lo que lo hace avanzar (semilla, reloj,
-archivos guardados y las teclas de cada frame, comprimidas: unos KB) en un diario
+archivos guardados, las teclas de cada frame comprimidas, y lo que llega de afuera, como la
+lista de partidas o el inicio y fin de cada sesión: unos KB) en un diario
 (`src/engine/journal.hpp`). El que se une recibe el diario del host, vuelve su juego a cero
 sin cerrarlo y lo re-ejecuta a toda velocidad (2500 frames tardan un cuarto de segundo),
 verificando cada medio segundo de juego una huella del estado. Desde ese frame las dos
@@ -110,18 +115,65 @@ mientras juega en la partida de otro.
 
 Solo se conectan dos ejecutables compilados del mismo commit y con los mismos datos del juego.
 
-**Sin abrir puertos**: con un servidor relay, en `online.cfg` va `servidor=<dirección>[:puerto]`
-en las dos máquinas. El host ve entonces también un código de 4 letras, y el otro lo escribe en
-vez de la IP. El relay (`pixpang-relay [puerto]`, 7778 por defecto) es un programa aparte sin
-SDL que solo empareja y reenvía bytes. Está escrito para compilar también en Linux (sin probar
-todavía):
+### El servidor de partidas
+
+`pixpang-server` (`src/tools/server.cpp`) guarda la lista de partidas abiertas y hace de puente
+entre los dos jugadores: nadie abre puertos y nadie ve la IP de nadie. Es un programa aparte, sin
+SDL, que en cuanto empareja a dos solo pasa bytes de uno al otro. Está pensado para quedar
+andando meses: cada conexión tiene tiempo límite en cada estado, la memoria por conexión está
+acotada (si uno manda más rápido de lo que el otro lee, se le deja de leer y TCP lo frena) y hay
+topes de conexiones por IP (8), de salas por IP (3) y en total (500). Se prueba con
+`tools/server_stress.py` (clientes que hacen de todo, incluso portarse mal) y en cada cambio,
+en GitHub Actions, se compila con g++ 14 sin warnings y se carga con AddressSanitizer +
+LeakSanitizer (`.github/workflows/server.yml`).
+
+En un VPS con Debian 13 (el repo es privado: `git clone` pide tu usuario y un token de GitHub
+como contraseña; el servidor solo necesita `CMakeLists.txt`, `src/tools/server.cpp` y `src/engine/socket.*`):
 
 ```sh
-cmake -S port -B build-relay -DPIXPANG_RELAY_ONLY=ON && cmake --build build-relay
+sudo apt install g++ cmake git
+git clone https://github.com/cherryh4ck/Pang-CPP.git && cd Pang-CPP
+cmake -S . -B build-server -DPIXPANG_SERVER_ONLY=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build-server
+sudo install -m 755 build-server/bin/pixpang-server /usr/local/bin/
 ```
 
+Y para que arranque solo y se reinicie si algo pasa, `/etc/systemd/system/pixpang-server.service`:
+
+```ini
+[Unit]
+Description=Servidor de partidas de PiX Pang
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/pixpang-server 7778
+DynamicUser=yes
+Restart=always
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```sh
+sudo systemctl daemon-reload && sudo systemctl enable --now pixpang-server
+journalctl -u pixpang-server -f     # salas que se abren, partidas que empiezan y terminan
+```
+
+Hay que abrir el puerto TCP 7778 en el firewall del VPS (y en el del proveedor, si tiene uno).
+
+Los jugadores usan el servidor que diga `servidor=<dirección>[:puerto]` en su `online.cfg`, o si
+está vacío el que se fijó al compilar el juego: `-DPIXPANG_DEFAULT_SERVER=<dirección>` en el
+`cmake` del juego (así nadie tiene que configurar nada).
+
 Para pruebas automáticas: `--net host[:puerto]` espera jugadores desde que arranca (y de nuevo
-después de cada sesión), `--net join:<ip o código>` se une, `--net-relay <servidor>` y
+después de cada sesión), `--net join:<ip o código de sala>` se une, `--net-server <servidor>` y
 `--net-log archivo` (huellas del estado, para comparar las dos máquinas).
 
 ## Cómo se traduce un proceso de Fénix

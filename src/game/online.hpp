@@ -5,9 +5,10 @@
 //    after the helper, "online". JUGAR then waits for the other player
 //    (Int3online), showing this machine's address, and the game starts as
 //    soon as they join.
-//  - Joining: the main menu's "Online" button (Int3_cuadroonline) asks for the
-//    host's address (Int3unirse). This machine then catches up with the host's
-//    game and plays it as player 2.
+//  - Joining: the main menu's "Online" button (Int3_cuadroonline) lists the
+//    games open on the game server (tools/server.cpp) and can join by address
+//    too (Int3unirse). This machine then catches up with the host's game and
+//    plays it as player 2. Players choose a nickname there (online.cfg).
 #include <cstdint>
 #include <string>
 
@@ -27,6 +28,10 @@ int online_graph();
 // key() on player 2's machine during a session; false otherwise.
 bool key_p2(int code);
 
+// A player's name for the HUD: their nickname during a session, `otherwise`
+// (the game's "Jugador 1/2") the rest of the time. Only words on screen.
+std::string online_name(int player, const std::string& otherwise);
+
 // The online screens' look and words.
 void setup_online();
 
@@ -44,7 +49,7 @@ struct Int3_cuadroonline : Proc {
     fx::Task run() override;
 };
 
-// Joining someone's game: asks for their address.
+// Joining someone's game: the list of open games.
 struct Int3unirse : Proc {
     fx::Task run() override;
 };

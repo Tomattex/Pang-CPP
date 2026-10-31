@@ -38,6 +38,15 @@ struct Run {
     uint32_t count = 0;
 };
 
+// Something besides input that came from outside and the game looked at (the
+// list of online games, for one): it took effect at the start of `frame`, and a
+// replay applies it there too.
+struct Event {
+    int frame = 0;
+    uint8_t kind = 0;
+    std::vector<uint8_t> data;
+};
+
 // Starts a new journal (frame 0 comes next).
 void begin(Boot boot);
 const Boot& boot();
@@ -45,9 +54,12 @@ const Boot& boot();
 void add(const Step& step);
 // Fingerprint of the state after `frame` ran (only frames multiple of kHashEvery).
 void add_hash(int frame, uint64_t hash);
+// An event for the frame about to run.
+void add_event(uint8_t kind, std::vector<uint8_t> data);
 
 int frames();  // steps recorded so far
 const std::vector<Run>& runs();
 const std::vector<uint64_t>& hashes();  // hashes()[i]: frame i * kHashEvery
+const std::vector<Event>& events();
 
 }  // namespace fx::journal

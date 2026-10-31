@@ -151,8 +151,12 @@ void draw(int id) {
     Font* f = fonts().get(t.font);
     if (!f) return;
     const std::string s = t.content();
-    int x = t.x, y = t.y;
-    align_text(t.align, f->text_width(s), f->max_height(), x, y);
+    int x = t.x, y = t.y, align = t.align;
+    if (const render::Mirror& m = render::mirror(); m.text && m.text(t.x, t.y, t.align)) {
+        x = 2 * m.axis - x;
+        if (align >= 0 && align <= 8 && align % 3 != 1) align += align % 3 == 0 ? 2 : -2;  // left <-> right
+    }
+    align_text(align, f->text_width(s), f->max_height(), x, y);
     f->draw(render::renderer(), s, static_cast<float>(x), static_cast<float>(y), t.color);
 }
 
