@@ -79,54 +79,50 @@ El juego acepta las mismas opciones que el original (`--nosound`, `--nomusic`, `
 | `--seed N` | semilla fija para `rand()` |
 | `--fast` | sin esperar entre frames |
 | `--winpos x,y` | posición de la ventana (para tener dos juegos lado a lado) |
+| `--paced` | con `--shot`, igual respeta el ritmo de 60 frames por segundo (los timers siguen avanzando un frame entero) |
 
 ## Online para dos (agregado del port)
 
 No existe en el original: es un extra que no cambia nada del juego cuando no se usa.
 
-En **Jugadores**, el control del jugador 2 tiene una opción más después del ayudante:
-**online** (la compu con flechas). Al tocar **JUGAR** aparece el menú de conexión:
+- **Crear una partida**: en **Jugadores**, el control del jugador 2 tiene una opción más
+  después del ayudante: **online** (la compu con flechas). Al tocar **JUGAR** aparece
+  "Esperando al jugador 2" con tu IP, y la partida empieza sola cuando el otro se une.
+  Para que te encuentren por internet hay que abrir el puerto TCP 7777 en el router (o
+  usar una red virtual tipo Radmin VPN o Hamachi, o el relay de más abajo).
+- **Unirse**: en el menú principal, el botón **Online** (arriba a la izquierda) pide la IP
+  del otro. Al darle Intro el juego se pone al día con el del host en un momento y aparecés
+  en su partida como jugador 2. La última IP queda guardada en `online.cfg`.
 
-| Opción | Qué hace |
-|---|---|
-| Crear partida | espera al otro jugador en el puerto 7777 (hay que abrir ese puerto TCP en el router) |
-| Unirse por IP | se conecta a quien creó la partida |
-| Crear sala en servidor | sin abrir puertos: un servidor relay da un código de 4 letras |
-| Unirse a una sala | entra con ese código |
-| Servidor | dirección del servidor relay (queda guardada en `online.cfg` junto con la última IP) |
+Nadie reinicia el juego. Quien crea la partida es el jugador 1 y maneja los menús; el otro
+juega con su teclado (flechas, Ctrl/espacio, Z) o su joystick, ve los textos en su idioma y
+mantiene su ventana o pantalla completa.
 
-El juego se reinicia conectado al otro. Quien crea la partida es el jugador 1 y maneja los
-menús; el otro es el jugador 2 y juega con su teclado (flechas, Ctrl/espacio, Z) o su
-joystick. Cada uno ve los textos en su idioma y elige su ventana o pantalla completa.
-
-Funciona en *lockstep*: las dos máquinas corren el juego entero desde el mismo punto
-(semilla, reloj del host y los archivos guardados del host: opciones, récords, tour,
-partida y pantallas propias) y cada frame se pasan solo las teclas. El retraso de entrada se
-calcula con el ping (2 frames en una LAN). Cada medio segundo comparan una huella del estado:
-si las partidas dejaran de coincidir, la conexión se corta con un aviso y cada uno sigue solo.
-El invitado no escribe nada en su disco durante la sesión.
+Cómo funciona: el juego anota desde que arranca todo lo que lo hace avanzar (semilla, reloj,
+archivos guardados y las teclas de cada frame, comprimidas: unos KB) en un diario
+(`src/engine/journal.hpp`). El que se une recibe el diario del host, vuelve su juego a cero
+sin cerrarlo y lo re-ejecuta a toda velocidad (2500 frames tardan un cuarto de segundo),
+verificando cada medio segundo de juego una huella del estado. Desde ese frame las dos
+máquinas corren en *lockstep*: cada frame se pasan solo las teclas. El retraso de entrada se
+calcula con el ping (2 o 3 frames en una LAN). Si las partidas dejaran de coincidir, la
+conexión se corta con un aviso y cada uno sigue solo. El invitado no escribe nada en su disco
+mientras juega en la partida de otro.
 
 Solo se conectan dos ejecutables compilados del mismo commit y con los mismos datos del juego.
 
-Por línea de comandos (lo que arma el menú antes de reiniciar):
-
-```bat
-pixpang.exe --net host[:puerto]
-pixpang.exe --net join:<ip>[:puerto]
-pixpang.exe --net relay-host:<servidor>[:puerto]
-pixpang.exe --net relay-join:<servidor>[:puerto]:<código>
-```
-
-más `--net-lang <archivo lng>`, `--net-control <0 teclado, 2 joystick>`, `--net-window <0|1>`
-y `--net-log archivo` (huellas de cada frame, para depurar).
-
-El servidor relay (`pixpang-relay [puerto]`, 7778 por defecto) es un programa aparte sin SDL
-que solo empareja y reenvía bytes. Está escrito para compilar también en Linux (sin probar
+**Sin abrir puertos**: con un servidor relay, en `online.cfg` va `servidor=<dirección>[:puerto]`
+en las dos máquinas. El host ve entonces también un código de 4 letras, y el otro lo escribe en
+vez de la IP. El relay (`pixpang-relay [puerto]`, 7778 por defecto) es un programa aparte sin
+SDL que solo empareja y reenvía bytes. Está escrito para compilar también en Linux (sin probar
 todavía):
 
 ```sh
 cmake -S port -B build-relay -DPIXPANG_RELAY_ONLY=ON && cmake --build build-relay
 ```
+
+Para pruebas automáticas: `--net host[:puerto]` espera jugadores desde que arranca (y de nuevo
+después de cada sesión), `--net join:<ip o código>` se une, `--net-relay <servidor>` y
+`--net-log archivo` (huellas del estado, para comparar las dos máquinas).
 
 ## Cómo se traduce un proceso de Fénix
 

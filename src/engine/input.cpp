@@ -225,5 +225,15 @@ void warp_pointer() {
         SDL_WarpMouseInWindow(render::window(), wx, wy);
 }
 
+void reset() {
+    g_keys.fill(false);
+    mouse = MouseState{};
+    scan_code = ascii = 0;
+    g_joy_x = g_joy_y = 0;
+    g_joy_buttons = 0;
+    g_second = InputFrame{};
+    g_last_mouse_x = g_last_mouse_y = -1;
+}
+
 }  // namespace input
 }  // namespace fx

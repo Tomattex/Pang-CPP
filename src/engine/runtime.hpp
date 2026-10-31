@@ -33,8 +33,10 @@ void select_joy(int n);  // only joystick 0 is supported
 void say(std::string_view text);
 
 // --- Date ---
+// The clock starts with the program and moves with the game's own time, so a
+// replay of the game (engine/journal.hpp) sees the same dates.
 int time();                                      // seconds since 1970
-std::string ftime(std::string_view format, int t);  // strftime() in local time
+std::string ftime(std::string_view format, int t);  // strftime() in the local time of the start
 
 // Ends the program (Fénix exit()): the calling process stops right there, no
 // other process runs and the frame is not drawn. The game calls it both as
@@ -65,10 +67,15 @@ std::string chr(int code);  // Latin-1 code -> UTF-8
 struct RunOptions {
     std::string title = "PiX Pang";
     int width = 800, height = 600;
+    std::string data_marker;  // a file that tells where the game data is (see locate_data_dir())
+    // Puts the game's own globals back to their start-up values (online play
+    // starts the game over in place when joining someone's game).
+    void (*reset_game)() = nullptr;
 };
 
 // Creates the window, then runs `boot` (which spawns the first process) and the
 // main loop until exit() is called or no process is left. Returns the exit code.
+// Everything the game depends on is kept in the journal (engine/journal.hpp).
 //
 // Command-line arguments end up in fx::argv. Some are handled here, for testing:
 //   --shot <file.png>  save the screen after a number of frames and quit
@@ -76,7 +83,8 @@ struct RunOptions {
 //   --keys <f:k,...>   hold key code k during frame f (e.g. "40:28,90:57")
 //   --mouse <f:x:y:b,...>  move the mouse to (x, y) at frame f, buttons b
 //   --seed <n>         fixed rand() seed
-//   --fast             no frame pacing (runs as fast as possible)
+//   --fast             no frame pacing (runs as fast as possible; --shot implies it)
+//   --paced            frame pacing even with --shot (timers still move a whole frame each)
 int run(int argc, char** args, const RunOptions& options, void (*boot)());
 
 }  // namespace fx

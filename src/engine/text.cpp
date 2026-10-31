@@ -157,4 +157,13 @@ void draw(int id) {
 }
 
 }  // namespace text
+namespace text {
+void reset() {
+    g_texts.clear();
+    g_next_id = 1;
+    g_color = 0xffffffff;
+    text_z = -256;
+}
+}  // namespace text
+
 }  // namespace fx

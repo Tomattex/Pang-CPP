@@ -38,6 +38,9 @@ bool mkdir(std::string_view path);
 
 int len(std::string_view utf8);  // length in characters
 
+// Closes every file and forgets the search in progress, as at start-up.
+void reset_files();
+
 // --- save() / load() ---
 // Fénix dumps variables as packed little-endian data: int = 4 bytes, word = 2,
 // byte = 1, string = int32 length + bytes. Arrays are written element by

@@ -71,6 +71,11 @@ struct Music {
 };
 
 SDL_AudioDeviceID g_device = 0;
+// audio::set_silent(): the song the game would be playing.
+struct Silence {
+    bool on = false;
+    int song = -1, loops = 0;
+} g_silence;
 std::map<int, std::unique_ptr<Sound>> g_sounds;
 std::map<int, std::unique_ptr<Song>> g_songs;
 std::map<fs::path, std::weak_ptr<const std::vector<uint8_t>>> g_song_files;
@@ -247,7 +252,7 @@ int load_wav(std::string_view path) {
 
 int play_wav(int sound, int loops) {
     auto it = g_sounds.find(sound);
-    if (!g_device || it == g_sounds.end()) return -1;
+    if (!g_device || it == g_sounds.end() || g_silence.on) return -1;
     for (int c = 0; c < kChannels; ++c) {
         Channel& ch = g_channels[c];
         StreamLock lock(ch.stream);
@@ -304,6 +309,10 @@ int load_song(std::string_view path) {
 }
 
 void play_song(int song, int loops) {
+    if (g_silence.on) {
+        g_silence.song = song, g_silence.loops = loops;
+        return;
+    }
     auto it = g_songs.find(song);
     if (!g_device || it == g_songs.end()) return;
     const Song& s = *it->second;
@@ -341,12 +350,14 @@ void play_song(int song, int loops) {
 }
 
 void stop_song() {
+    g_silence.song = -1;
     StreamLock lock(g_music.stream);
     stop_music_locked();
     if (g_music.stream) SDL_ClearAudioStream(g_music.stream);
 }
 
 void unload_song(int song) {
+    if (song == g_silence.song) g_silence.song = -1;
     auto it = g_songs.find(song);
     if (it == g_songs.end()) return;
     StreamLock lock(g_music.stream);
@@ -355,11 +366,13 @@ void unload_song(int song) {
 }
 
 bool is_playing_song() {
+    if (g_silence.on) return g_silence.song >= 0;
     StreamLock lock(g_music.stream);
     return g_music.playing;
 }
 
 void fade_music_off(int ms) {
+    g_silence.song = -1;
     StreamLock lock(g_music.stream);
     if (!g_music.playing) return;
     if (ms <= 0) {
@@ -407,6 +420,27 @@ void shutdown() {
     g_sounds.clear();
     g_songs.clear();
     g_song_files.clear();
+}
+
+void reset() {
+    for (Channel& ch : g_channels) {
+        StreamLock lock(ch.stream);
+        ch.sound = nullptr;
+        ch.pos = 0, ch.loops = 0;
+        ch.left = ch.right = 1;
+    }
+    stop_song();
+    g_sounds.clear();
+    g_songs.clear();
+    g_next_sound = g_next_song = 1;
+    g_silence = Silence{};
+}
+
+void set_silent(bool on) {
+    const Silence was = g_silence;
+    g_silence = Silence{};
+    g_silence.on = on;
+    if (!on && was.on && was.song >= 0) play_song(was.song, was.loops);
 }
 
 }  // namespace audio

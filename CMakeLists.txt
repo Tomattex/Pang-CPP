@@ -50,6 +50,7 @@ add_library(fxrt STATIC
     src/engine/render.cpp
     src/engine/runtime.cpp
     src/engine/socket.cpp
+    src/engine/journal.cpp
     src/engine/net.cpp
 )
 target_include_directories(fxrt PUBLIC src)

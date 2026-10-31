@@ -134,6 +134,7 @@ public:
     void unload_map(int file, int graph);
 
     void release_textures();
+    void reset();  // nothing loaded, codes start over
 
 private:
     struct FpgSlot {

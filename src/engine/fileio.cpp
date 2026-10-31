@@ -207,4 +207,11 @@ void SaveReader::operator()(std::string& s) {
     pos_ += static_cast<size_t>(n);
 }
 
+void reset_files() {
+    g_files.clear();
+    g_next_handle = 1;
+    g_glob = GlobState{};
+    fileinfo = FileInfo{};
+}
+
 }  // namespace fx

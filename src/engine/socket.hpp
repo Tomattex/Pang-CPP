@@ -66,6 +66,7 @@ public:
     bool next_message(uint8_t& type, std::vector<uint8_t>& payload);
     bool next_line(std::string& line);
     bool has_pending_output() const { return !out_.empty(); }
+    size_t buffered() const { return in_.size(); }  // received, not read yet
     // Raw bytes, for the relay server, which forwards without looking.
     std::vector<uint8_t> take_input() { return std::exchange(in_, {}); }
     void send_raw(const std::vector<uint8_t>& bytes) { out_.insert(out_.end(), bytes.begin(), bytes.end()); }

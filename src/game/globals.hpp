@@ -230,6 +230,9 @@ inline int fmars_xmoverse = 0;
 inline int fmars_bichos = 0;
 inline int fmars_song = 0;
 
+// Every global above back to its start-up value (globals.cpp).
+void reset_globals();
+
 // --- LOCAL: every process has these ---
 struct Proc : fx::Process {
     int bugazo = 0;

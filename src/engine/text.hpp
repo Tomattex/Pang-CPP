@@ -41,6 +41,7 @@ int write_in_map(int font, std::string_view text, int align);
 void align_text(int align, int width, int max_height, int& x, int& y);
 
 namespace text {
+void reset();  // no texts, ids and colour as at start-up
 struct Entry {
     int id, z;
 };

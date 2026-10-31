@@ -168,6 +168,15 @@ void Scheduler::kill_all_except(Process* keep) {
         if (p.get() != keep && !p->ended_) p->status_ = Status::Killed;
 }
 
+void Scheduler::reset() {
+    std::vector<std::unique_ptr<Process>> doomed = std::move(all_);
+    all_.clear();
+    by_id_.clear();
+    current_ = nullptr;
+    next_id_ = 65537;
+    doomed.clear();  // destroys the coroutines too, with the scheduler already empty
+}
+
 // --- Fénix API -------------------------------------------------------------------
 
 Process* find(int id) { return scheduler().find(id); }

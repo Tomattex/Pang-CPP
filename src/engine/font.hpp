@@ -79,6 +79,7 @@ public:
     int load(std::string_view fenix_path);  // returns font id, -1 on error
     void unload(int id);
     void release_textures();
+    void reset();  // only the system font, and no palette chosen yet
 
 private:
     std::vector<std::unique_ptr<Font>> fonts_;

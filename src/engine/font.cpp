@@ -295,6 +295,11 @@ void Fonts::release_textures() {
     fonts_.push_back(Font::system());
 }
 
+void Fonts::reset() {
+    release_textures();
+    has_palette_ = false;
+}
+
 int load_fnt(std::string_view path) { return fonts().load(path); }
 void unload_fnt(int id) { fonts().unload(id); }
 

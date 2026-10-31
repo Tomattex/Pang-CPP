@@ -204,13 +204,16 @@ void compose() {
 }
 
 // Renders the scene off-screen at the game's resolution and reads it back.
-SDL_Surface* capture() {
+// The frame as the game draws it; `with_overlay` adds what the engine draws on
+// top (screenshots show it, get_screen() does not).
+SDL_Surface* capture(bool with_overlay = false) {
     SDL_Texture* target =
         SDL_CreateTexture(g_renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, g_screen_w, g_screen_h);
     if (!target) return nullptr;
     SDL_Texture* previous = SDL_GetRenderTarget(g_renderer);
     SDL_SetRenderTarget(g_renderer, target);
     compose();
+    if (with_overlay && g_overlay) g_overlay();
     SDL_Surface* shot = SDL_RenderReadPixels(g_renderer, nullptr);
     SDL_SetRenderTarget(g_renderer, previous);
     SDL_DestroyTexture(target);
@@ -241,7 +244,7 @@ bool write_png(const std::string& path, int w, int h, const uint32_t* argb, int 
 }
 
 void save_screenshot(const std::string& path) {
-    SDL_Surface* shot = capture();
+    SDL_Surface* shot = capture(true);
     if (!shot) return;
     std::vector<uint32_t> px(size_t(shot->w) * shot->h);
     for (int y = 0; y < shot->h; ++y)
@@ -436,6 +439,15 @@ void draw_frame() {
 }
 
 void set_overlay(void (*draw)()) { g_overlay = draw; }
+
+void reset() {
+    g_regions = {};
+    g_scrolls = {};
+    for (ScrollInfo& s : scroll) s = ScrollInfo{};
+    g_background.reset();
+    g_drawing_file = g_drawing_graph = 0;
+    g_drawing_color = 0xffffffffu;
+}
 
 void request_screenshot(std::string path) { g_screenshot_path = std::move(path); }
 

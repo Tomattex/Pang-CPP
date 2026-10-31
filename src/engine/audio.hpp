@@ -27,6 +27,11 @@ bool is_playing_cd();
 namespace audio {
 void init();
 void shutdown();
+// Nothing loaded or playing, ids start over (the device stays open).
+void reset();
+// While silent nothing is heard; the music asked for meanwhile starts when it
+// ends. Used while a joining machine catches up with the game.
+void set_silent(bool on);
 }  // namespace audio
 
 }  // namespace fx

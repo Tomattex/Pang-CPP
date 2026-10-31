@@ -148,6 +148,7 @@ fx::Task Int3titulo::run() {
     spawn<Int3_cuadro3>();
     spawn<Int3_cuadro4>();
     spawn<Int3_cuadrosalir>();
+    spawn<Int3_cuadroonline>();  // (online)
     spawn<Ratonera>();
     spawn<Musica>(5);
     write_string(fnt1, 400, 600, 7, &texto_menu);
@@ -256,7 +257,8 @@ fx::Task Ratonera::run() {
              (collision<Int3_cuadro6>() != 0) | (collision<Int3_cuadro7>() != 0) |
              (collision<Int3_cuadro8>() != 0) | (collision<Int3_cuadro9>() != 0) |
              (collision<Int3_cuadro10>() != 0) | (collision<Int3_cuadro11>() != 0) |
-             (collision<Int3_cuadro12>() != 0) | (collision<Int3_volver1>() != 0))) {
+             (collision<Int3_cuadro12>() != 0) | (collision<Int3_volver1>() != 0) |
+             (collision<Int3_cuadroonline>() != 0))) {  // (online)
             spawn<Suena>(s7);
             elegido = eligiendo;
             eligiendo = 0;
@@ -828,8 +830,9 @@ fx::Task Int3_cuadro8::run() {  // jugar!
     ganando = 0;
     if (ops.p1_personaje != 0 && ops.p2_personaje == 0) players = 1;
     if (ops.p1_personaje != 0 && ops.p2_personaje != 0) players = 3;
-    // (online) with player 2 online, JUGAR first connects to the other machine;
-    // in a session it just plays. Online is not the helper.
+    // (online) with player 2 online, JUGAR first waits for the other player
+    // (Int3online starts the game once they joined); in a session it just
+    // plays. Online is not the helper.
     if (p2_online && !fx::net::active()) {
         if (players == 3) {
             spawn<Int3online>();
@@ -837,6 +840,11 @@ fx::Task Int3_cuadro8::run() {  // jugar!
         }
         p2_online = 0;
     }
+    empieza_partida(*this);
+}
+
+// (online) The end of Int3_cuadro8, also reached from Int3online.
+void empieza_partida(Proc& self) {
     if (ops.p2_control == 3 && players == 3 && !p2_online) {
         cheto_ayudante = 1;
         players = 1;
@@ -849,7 +857,7 @@ fx::Task Int3_cuadro8::run() {  // jugar!
     if (modo_juego != 3) {
         spawn<Inicio>();
     } else {
-        let_me_alone();
+        scheduler().kill_all_except(&self);  // let_me_alone()
         spawn<Modo_safari>();
     }
 }

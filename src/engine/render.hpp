@@ -77,6 +77,9 @@ void window_to_logical(float wx, float wy, float& lx, float& ly);
 void draw_frame();
 // Something the engine draws on top of every frame shown (not in get_screen()).
 void set_overlay(void (*draw)());
+// Regions, scrolls, background and drawing target as at start-up (the window
+// and the overlay stay).
+void reset();
 
 // Saves the next drawn frame as a PNG.
 void request_screenshot(std::string path);

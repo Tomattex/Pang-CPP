@@ -188,6 +188,9 @@ public:
     void signal_type(TypeId t, int sig);
     void kill_all_except(Process* keep);
     void kill_all() { kill_all_except(nullptr); }
+    // Destroys every process at once and starts the ids over, as if the
+    // program had just started. Not from inside a process.
+    void reset();
 
     // After an engine call that may have killed the running process (or ended
     // the program): stop it.

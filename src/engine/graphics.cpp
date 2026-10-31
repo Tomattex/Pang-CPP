@@ -305,6 +305,11 @@ void Graphics::release_textures() {
     image_codes_.clear();
 }
 
+void Graphics::reset() {
+    release_textures();
+    next_code_ = 1000;
+}
+
 // --- Fénix API -------------------------------------------------------------------
 
 Map* map(int file, int graph) { return graphics().get(file, graph); }

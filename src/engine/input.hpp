@@ -60,6 +60,7 @@ struct InputFrame {
     uint8_t joy_buttons = 0;                     // buttons 0-7
     int16_t joy_x = 0, joy_y = 0;
 
+    bool operator==(const InputFrame&) const = default;
     bool has_key(int code) const { return code > 0 && code < kKeyCount && (keys[code >> 3] >> (code & 7)) & 1; }
     void set_key(int code) {
         if (code > 0 && code < kKeyCount) keys[code >> 3] |= static_cast<uint8_t>(1 << (code & 7));
@@ -95,6 +96,9 @@ public:
 
 // Moves the system pointer where the game put mouse.x/y (Fénix warps it).
 void warp_pointer();
+
+// What the game sees of the devices, as at start-up.
+void reset();
 }  // namespace input
 
 }  // namespace fx
