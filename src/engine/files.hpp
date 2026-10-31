@@ -37,4 +37,19 @@ bool write_file(const fs::path& path, const void* data, size_t size);
 // a wrong CRC even though their deflate stream is intact, and Fénix accepted them.
 std::optional<std::vector<uint8_t>> read_maybe_gzip(const fs::path& path);
 
+// --- Online play ---
+// Both machines must read the same saved data (options, saved game, records,
+// custom levels), so during a session those files come from the host. They
+// live in memory; `write_through` also writes them to disk (the host does,
+// the guest keeps its own files untouched).
+struct SavedFile {
+    std::string path;  // relative to the data directory, lower case, '/' separators
+    std::vector<uint8_t> data;
+};
+std::vector<SavedFile> collect_saved_data();  // this machine's, from disk
+void use_saved_data(std::vector<SavedFile> files, bool write_through);
+// Fingerprint of the game's own data (graphics, sounds, levels...), to check
+// that both players have the same game.
+uint64_t hash_game_data();
+
 }  // namespace fx

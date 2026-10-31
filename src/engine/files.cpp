@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 
 #include <SDL3/SDL.h>
 
@@ -19,6 +20,49 @@ std::string lower(std::string_view s) {
     std::transform(out.begin(), out.end(), out.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return out;
+}
+
+// Online play: the host's saved data, by relative path (see use_saved_data()).
+struct SavedData {
+    bool active = false, write_through = false;
+    std::map<std::string, std::vector<uint8_t>> files;
+} g_saved;
+
+// What PiX Pang writes or a player adds: everything else is the game itself.
+constexpr std::string_view kSavedFiles[] = {"opciones.dat", "records.dat", "chetos",
+                                            "tour.sav",     "partida.dat", "partida.png"};
+constexpr std::string_view kSavedDirs[] = {"pantallas/", "custom/", "rec/"};
+constexpr std::string_view kGameDirs[] = {"fpg", "fnt", "wav", "cd-ogg", "tour", "cosas", "fondos", "lng"};
+
+// `path` relative to the data directory, lower case with '/'; "" if outside.
+std::string relative_key(const fs::path& path) {
+    std::error_code ec;
+    const fs::path abs = fs::absolute(path, ec).lexically_normal();
+    const fs::path rel = abs.lexically_relative(fs::absolute(g_data_dir, ec).lexically_normal());
+    const auto u8 = rel.generic_u8string();
+    std::string key(u8.begin(), u8.end());
+    if (key.empty() || key == "." || key.starts_with("..")) return {};
+    return lower(key);
+}
+
+bool is_saved_data(std::string_view key) {
+    for (std::string_view f : kSavedFiles)
+        if (key == f) return true;
+    for (std::string_view d : kSavedDirs)
+        if (key.starts_with(d)) return true;
+    return false;
+}
+
+// True when a session serves `path` from the host's saved data; sets its key.
+bool from_saved_data(const fs::path& path, std::string& key) {
+    if (!g_saved.active) return false;
+    key = relative_key(path);
+    return !key.empty() && is_saved_data(key);
+}
+
+void hash_bytes(uint64_t& h, const void* data, size_t size) {
+    const auto* p = static_cast<const uint8_t*>(data);
+    for (size_t i = 0; i < size; ++i) h = (h ^ p[i]) * 0x100000001b3ull;  // FNV-1a
 }
 }  // namespace
 
@@ -61,11 +105,18 @@ fs::path resolve(std::string_view fenix_path) {
 }
 
 bool file_exists(std::string_view fenix_path) {
+    const fs::path path = resolve(fenix_path);
+    if (std::string key; from_saved_data(path, key)) return g_saved.files.contains(key);
     std::error_code ec;
-    return fs::is_regular_file(resolve(fenix_path), ec);
+    return fs::is_regular_file(path, ec);
 }
 
 std::optional<std::vector<uint8_t>> read_file(const fs::path& path) {
+    if (std::string key; from_saved_data(path, key)) {
+        const auto it = g_saved.files.find(key);
+        if (it == g_saved.files.end()) return std::nullopt;
+        return it->second;
+    }
     std::ifstream in(path, std::ios::binary);
     if (!in) return std::nullopt;
     in.seekg(0, std::ios::end);
@@ -78,6 +129,11 @@ std::optional<std::vector<uint8_t>> read_file(const fs::path& path) {
 }
 
 bool write_file(const fs::path& path, const void* data, size_t size) {
+    if (std::string key; from_saved_data(path, key)) {
+        const auto* p = static_cast<const uint8_t*>(data);
+        g_saved.files[key].assign(p, p + size);
+        if (!g_saved.write_through) return true;
+    }
     std::ofstream out(path, std::ios::binary | std::ios::trunc);
     if (!out) return false;
     out.write(static_cast<const char*>(data), static_cast<std::streamsize>(size));
@@ -105,6 +161,54 @@ std::optional<std::vector<uint8_t>> read_maybe_gzip(const fs::path& path) {
     std::vector<uint8_t> data(reinterpret_cast<uint8_t*>(out), reinterpret_cast<uint8_t*>(out) + out_len);
     std::free(out);
     return data;
+}
+
+// --- Online play -------------------------------------------------------------------------
+
+std::vector<SavedFile> collect_saved_data() {
+    std::vector<SavedFile> out;
+    std::error_code ec;
+    for (std::string_view name : kSavedFiles)
+        if (auto data = read_file(g_data_dir / name)) out.push_back({std::string(name), std::move(*data)});
+    for (std::string_view dir : kSavedDirs) {
+        const fs::path root = g_data_dir / dir;
+        if (!fs::is_directory(root, ec)) continue;
+        for (const auto& e : fs::recursive_directory_iterator(root, ec)) {
+            if (!e.is_regular_file(ec)) continue;
+            if (auto data = read_file(e.path())) out.push_back({relative_key(e.path()), std::move(*data)});
+        }
+    }
+    std::sort(out.begin(), out.end(), [](const SavedFile& a, const SavedFile& b) { return a.path < b.path; });
+    return out;
+}
+
+void use_saved_data(std::vector<SavedFile> files, bool write_through) {
+    g_saved = SavedData{};
+    g_saved.active = true;
+    g_saved.write_through = write_through;
+    for (SavedFile& f : files) g_saved.files[lower(f.path)] = std::move(f.data);
+}
+
+uint64_t hash_game_data() {
+    std::vector<std::pair<std::string, fs::path>> files;
+    std::error_code ec;
+    for (std::string_view dir : kGameDirs) {
+        const fs::path root = g_data_dir / dir;
+        if (!fs::is_directory(root, ec)) continue;
+        for (const auto& e : fs::recursive_directory_iterator(root, ec))
+            if (e.is_regular_file(ec)) files.emplace_back(relative_key(e.path()), e.path());
+    }
+    std::sort(files.begin(), files.end());
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (const auto& [key, path] : files) {
+        hash_bytes(h, key.data(), key.size());
+        if (auto data = read_file(path)) {
+            const uint64_t size = data->size();
+            hash_bytes(h, &size, sizeof size);
+            hash_bytes(h, data->data(), data->size());
+        }
+    }
+    return h;
 }
 
 }  // namespace fx

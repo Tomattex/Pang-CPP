@@ -62,14 +62,38 @@ int fenix_code(SDL_Scancode sc) {
 std::array<bool, kKeyCount> g_keys{};
 int g_last_mouse_x = -1, g_last_mouse_y = -1;
 SDL_Joystick* g_joystick = nullptr;
+int16_t g_joy_x = 0, g_joy_y = 0;
+uint8_t g_joy_buttons = 0;
+
+// Online player 2, read inside a SecondPlayer scope.
+InputFrame g_second;
+int g_second_depth = 0;
+
+// What this frame's events did, until end_frame() puts it in the frame.
+bool g_ignore_devices = false;
+uint8_t g_buttons = 0;  // mouse buttons held (InputFrame::kLeft...)
+struct Pending {
+    uint8_t scan_code = 0, ascii = 0;
+    bool moved = false;
+    int x = 0, y = 0;
+} g_pending;
 
 }  // namespace
 
-bool key(int code) { return code > 0 && code < kKeyCount && g_keys[code]; }
+bool key(int code) {
+    if (code <= 0 || code >= kKeyCount) return false;
+    return g_second_depth ? g_second.has_key(code) : g_keys[code];
+}
 
-int get_joy_position(int axis) { return g_joystick ? SDL_GetJoystickAxis(g_joystick, axis) : 0; }
+int get_joy_position(int axis) {
+    const int16_t x = g_second_depth ? g_second.joy_x : g_joy_x, y = g_second_depth ? g_second.joy_y : g_joy_y;
+    return axis == 0 ? x : axis == 1 ? y : 0;
+}
 
-bool get_joy_button(int button) { return g_joystick && SDL_GetJoystickButton(g_joystick, button); }
+bool get_joy_button(int button) {
+    if (button < 0 || button > 7) return false;
+    return ((g_second_depth ? g_second.joy_buttons : g_joy_buttons) >> button) & 1;
+}
 
 namespace input {
 
@@ -86,22 +110,47 @@ void shutdown() {
     g_joystick = nullptr;
 }
 
+InputFrame begin_frame(bool ignore_devices) {
+    g_ignore_devices = ignore_devices;
+    g_pending = Pending{};
+    InputFrame f;
+    if (ignore_devices) return f;
+    int count = 0;
+    const bool* state = SDL_GetKeyboardState(&count);
+    for (const auto& [sdl, code] : kKeyMap)
+        if (sdl < count && state[sdl]) f.set_key(code);
+    return f;
+}
+
 void handle_event(const SDL_Event& e) {
     switch (e.type) {
+        case SDL_EVENT_JOYSTICK_ADDED:
+            if (!g_joystick) g_joystick = SDL_OpenJoystick(e.jdevice.which);
+            return;
+        case SDL_EVENT_JOYSTICK_REMOVED:
+            if (g_joystick && SDL_GetJoystickID(g_joystick) == e.jdevice.which) {
+                SDL_CloseJoystick(g_joystick);
+                g_joystick = nullptr;
+            }
+            return;
+        default: break;
+    }
+    if (g_ignore_devices) return;
+    switch (e.type) {
         case SDL_EVENT_KEY_DOWN:
-            if (const int code = fenix_code(e.key.scancode)) scan_code = code;
-            if (e.key.scancode == SDL_SCANCODE_RETURN || e.key.scancode == SDL_SCANCODE_KP_ENTER) ascii = 13;
-            if (e.key.scancode == SDL_SCANCODE_BACKSPACE) ascii = 8;
-            if (e.key.scancode == SDL_SCANCODE_ESCAPE) ascii = 27;
+            if (const int code = fenix_code(e.key.scancode)) g_pending.scan_code = static_cast<uint8_t>(code);
+            if (e.key.scancode == SDL_SCANCODE_RETURN || e.key.scancode == SDL_SCANCODE_KP_ENTER) g_pending.ascii = 13;
+            if (e.key.scancode == SDL_SCANCODE_BACKSPACE) g_pending.ascii = 8;
+            if (e.key.scancode == SDL_SCANCODE_ESCAPE) g_pending.ascii = 27;
             break;
         case SDL_EVENT_TEXT_INPUT: {
             // Typed characters (respects the keyboard layout). Latin-1 range only,
             // which is all the original fonts can draw.
             const unsigned char* t = reinterpret_cast<const unsigned char*>(e.text.text);
-            if (t[0] < 0x80) ascii = t[0];
+            if (t[0] < 0x80) g_pending.ascii = t[0];
             else if ((t[0] & 0xe0) == 0xc0) {
                 const int cp = ((t[0] & 0x1f) << 6) | (t[1] & 0x3f);
-                if (cp < 256) ascii = cp;
+                if (cp < 256) g_pending.ascii = static_cast<uint8_t>(cp);
             }
             break;
         }
@@ -110,62 +159,70 @@ void handle_event(const SDL_Event& e) {
         case SDL_EVENT_MOUSE_MOTION: {
             float lx = 0, ly = 0;
             render::window_to_logical(e.motion.x, e.motion.y, lx, ly);
-            mouse.x = static_cast<int>(lx);
-            mouse.y = static_cast<int>(ly);
+            g_pending.moved = true;
+            g_pending.x = static_cast<int>(lx);
+            g_pending.y = static_cast<int>(ly);
             break;
         }
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
         case SDL_EVENT_MOUSE_BUTTON_UP: {
-            const bool down = e.type == SDL_EVENT_MOUSE_BUTTON_DOWN;
-            if (e.button.button == SDL_BUTTON_LEFT) mouse.left = down;
-            if (e.button.button == SDL_BUTTON_MIDDLE) mouse.middle = down;
-            if (e.button.button == SDL_BUTTON_RIGHT) mouse.right = down;
+            uint8_t bit = 0;
+            if (e.button.button == SDL_BUTTON_LEFT) bit = InputFrame::kLeft;
+            if (e.button.button == SDL_BUTTON_RIGHT) bit = InputFrame::kRight;
+            if (e.button.button == SDL_BUTTON_MIDDLE) bit = InputFrame::kMiddle;
+            if (e.type == SDL_EVENT_MOUSE_BUTTON_DOWN) g_buttons |= bit;
+            else g_buttons &= static_cast<uint8_t>(~bit);
             break;
         }
-        case SDL_EVENT_JOYSTICK_ADDED:
-            if (!g_joystick) g_joystick = SDL_OpenJoystick(e.jdevice.which);
-            break;
-        case SDL_EVENT_JOYSTICK_REMOVED:
-            if (g_joystick && SDL_GetJoystickID(g_joystick) == e.jdevice.which) {
-                SDL_CloseJoystick(g_joystick);
-                g_joystick = nullptr;
-            }
-            break;
         default: break;
     }
 }
 
-void press(int code) {
-    if (code > 0 && code < kKeyCount) g_keys[code] = true;
-}
-
-void move_mouse(int x, int y, int buttons) {
-    mouse.x = x, mouse.y = y;
-    mouse.left = buttons & 1, mouse.right = buttons & 2, mouse.middle = buttons & 4;
-}
-
-// Fénix's do_events(), first half: warp the pointer if the game moved it, copy
-// the keyboard state (so key() lags the events about to be read by a frame)
-// and forget scan_code/ascii once that key is up.
-void update() {
-    if (g_last_mouse_x != -1 && (mouse.x != g_last_mouse_x || mouse.y != g_last_mouse_y)) {
-        float wx = 0, wy = 0;
-        if (SDL_RenderCoordinatesToWindow(render::renderer(), float(mouse.x), float(mouse.y), &wx, &wy) &&
-            (SDL_GetWindowFlags(render::window()) & SDL_WINDOW_MOUSE_FOCUS))
-            SDL_WarpMouseInWindow(render::window(), wx, wy);
+void end_frame(InputFrame& f) {
+    f.scan_code = g_pending.scan_code;
+    f.ascii = g_pending.ascii;
+    if (g_pending.moved) {
+        f.mouse_buttons |= InputFrame::kMoved;
+        f.mouse_x = static_cast<int16_t>(g_pending.x);
+        f.mouse_y = static_cast<int16_t>(g_pending.y);
     }
-
-    int count = 0;
-    const bool* state = SDL_GetKeyboardState(&count);
-    g_keys.fill(false);
-    for (const auto& [sdl, code] : kKeyMap)
-        if (sdl < count && state[sdl]) g_keys[code] = true;
-    if (scan_code != 0 && !key(scan_code)) scan_code = ascii = 0;
+    if (g_ignore_devices) return;
+    f.mouse_buttons |= g_buttons;
+    if (g_joystick) {
+        f.joy_x = SDL_GetJoystickAxis(g_joystick, 0);
+        f.joy_y = SDL_GetJoystickAxis(g_joystick, 1);
+        for (int b = 0; b < 8; ++b)
+            if (SDL_GetJoystickButton(g_joystick, b)) f.joy_buttons |= static_cast<uint8_t>(1 << b);
+    }
 }
 
-void finish() {
+// Fénix's do_events(): the keyboard copy, then forget scan_code/ascii once
+// that key is up, then what the events did.
+void apply(const InputFrame& f) {
+    for (int code = 0; code < kKeyCount; ++code) g_keys[code] = f.has_key(code);
+    if (scan_code != 0 && !key(scan_code)) scan_code = ascii = 0;
+    if (f.scan_code) scan_code = f.scan_code;
+    if (f.ascii) ascii = f.ascii;
+    if (f.mouse_buttons & InputFrame::kMoved) mouse.x = f.mouse_x, mouse.y = f.mouse_y;
+    mouse.left = f.mouse_buttons & InputFrame::kLeft;
+    mouse.right = f.mouse_buttons & InputFrame::kRight;
+    mouse.middle = f.mouse_buttons & InputFrame::kMiddle;
+    g_joy_x = f.joy_x, g_joy_y = f.joy_y, g_joy_buttons = f.joy_buttons;
     g_last_mouse_x = mouse.x;
     g_last_mouse_y = mouse.y;
+}
+
+void set_second(const InputFrame& f) { g_second = f; }
+
+SecondPlayer::SecondPlayer() { ++g_second_depth; }
+SecondPlayer::~SecondPlayer() { --g_second_depth; }
+
+void warp_pointer() {
+    if (g_last_mouse_x == -1 || (mouse.x == g_last_mouse_x && mouse.y == g_last_mouse_y)) return;
+    float wx = 0, wy = 0;
+    if (SDL_RenderCoordinatesToWindow(render::renderer(), float(mouse.x), float(mouse.y), &wx, &wy) &&
+        (SDL_GetWindowFlags(render::window()) & SDL_WINDOW_MOUSE_FOCUS))
+        SDL_WarpMouseInWindow(render::window(), wx, wy);
 }
 
 }  // namespace input

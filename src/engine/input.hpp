@@ -1,4 +1,6 @@
 #pragma once
+#include <array>
+#include <cstdint>
 
 union SDL_Event;
 
@@ -45,17 +47,54 @@ bool key(int code);
 int get_joy_position(int axis);
 bool get_joy_button(int button);
 
+// Everything one machine's devices did during one frame. The game only ever
+// sees input through these, so online play can send them to the other side.
+struct InputFrame {
+    static constexpr uint8_t kLeft = 1, kRight = 2, kMiddle = 4, kMoved = 0x80;
+
+    std::array<uint8_t, kKeyCount / 8> keys{};  // held keys, a bit per Fénix code
+    int16_t mouse_x = 0, mouse_y = 0;            // pointer position, when kMoved is set
+    uint8_t mouse_buttons = 0;                   // kLeft | kRight | kMiddle | kMoved
+    uint8_t scan_code = 0;                       // key pressed this frame, 0 if none
+    uint8_t ascii = 0;                           // character typed this frame, 0 if none
+    uint8_t joy_buttons = 0;                     // buttons 0-7
+    int16_t joy_x = 0, joy_y = 0;
+
+    bool has_key(int code) const { return code > 0 && code < kKeyCount && (keys[code >> 3] >> (code & 7)) & 1; }
+    void set_key(int code) {
+        if (code > 0 && code < kKeyCount) keys[code >> 3] |= static_cast<uint8_t>(1 << (code & 7));
+    }
+};
+
 namespace input {
 void init();
 void shutdown();
-// Per frame: update(), then handle_event() for every pending event, then finish().
-void update();
+
+// Per frame: begin_frame() (keyboard state before this frame's events, so
+// key() lags the events by a frame like in Fénix), handle_event() for every
+// pending event, end_frame() to add what the events did, then apply().
+// With `ignore_devices` (automated runs) the real keyboard and mouse are not
+// read, so scripted runs give the same result every time.
+InputFrame begin_frame(bool ignore_devices);
 void handle_event(const SDL_Event& e);
-void finish();
-// Scripted input for automated runs: hold `code` down this frame / set the
-// mouse position and buttons (bit 0 left, 1 right, 2 middle).
-void press(int code);
-void move_mouse(int x, int y, int buttons);
+void end_frame(InputFrame& frame);
+
+// Makes `frame` what key(), mouse and the joystick show this frame. It is the
+// first player's input (and the only one offline).
+void apply(const InputFrame& frame);
+// Online: the second player's devices. key() and get_joy_*() read them inside
+// a SecondPlayer scope.
+void set_second(const InputFrame& frame);
+class SecondPlayer {
+public:
+    SecondPlayer();
+    ~SecondPlayer();
+    SecondPlayer(const SecondPlayer&) = delete;
+    SecondPlayer& operator=(const SecondPlayer&) = delete;
+};
+
+// Moves the system pointer where the game put mouse.x/y (Fénix warps it).
+void warp_pointer();
 }  // namespace input
 
 }  // namespace fx

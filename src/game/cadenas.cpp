@@ -9,7 +9,11 @@ fx::Task Lee_cadenas::run() {
         fichero_lng[notx] = substr(fileinfo.name, 0, len(fileinfo.name) - 4);
         notx++;
     }
-    fp = fopen("lng/" + fichero_lng[ops.op_lang] + ".lng", O_READ);
+    // (online) each player reads the texts in their own language.
+    if (fx::net::active() && file_exists("lng/" + fx::net::language() + ".lng"))
+        fp = fopen("lng/" + fx::net::language() + ".lng", O_READ);
+    else
+        fp = fopen("lng/" + fichero_lng[ops.op_lang] + ".lng", O_READ);
     for (num = 0; num <= 118; num++) {
         if (num == 54) devnull = fgets(fp);
         textos[num] = fgets(fp);

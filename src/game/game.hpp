@@ -5,6 +5,7 @@
 
 #include "engine/fenix.hpp"
 #include "game/globals.hpp"
+#include "game/online.hpp"
 #include "game/procs.hpp"
 
 using namespace fx;

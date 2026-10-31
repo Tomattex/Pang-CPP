@@ -458,7 +458,8 @@ fx::Task Tour_mode::run() {
             spawn<Opciones>();
             ready = 0;
         }
-        if (players == 1 && key(_2) && !cheto_ayudante) {
+        // (online) the player on the other machine joins with their own 2
+        if (players == 1 && (key(_2) || key_p2(_2)) && !cheto_ayudante) {
             players = 3;
             spawn<Suena>(s6);
             p2_vidas = 10;

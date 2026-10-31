@@ -30,6 +30,8 @@ fx::Task Main::run() {
     int pit = 0;
     bool window_arg = false;
 
+    // (online) during a session player 2 is the other machine.
+    if (fx::net::active()) p2_online = 1;
     select_joy(0);
     if (pixpangcd == 1) ops.cd_audio = 0;
     if (arg(1) == "/?" || arg(1) == "--help") {
@@ -128,6 +130,7 @@ fx::Task Main::run() {
 int main(int argc, char** argv) {
     fx::RunOptions options;
     options.title = "PiX Pang!";
+    setup_online();
     return fx::run(argc, argv, options, [] {
         if (!locate_data_dir("fpg/pixpang.fpg")) {
             fx::exit("No se encontraron los datos del juego (fpg/pixpang.fpg)", 1);

@@ -14,6 +14,7 @@
 #include "engine/font.hpp"
 #include "engine/graphics.hpp"
 #include "engine/input.hpp"
+#include "engine/net.hpp"
 #include "engine/process.hpp"
 #include "engine/render.hpp"
 
@@ -86,6 +87,28 @@ fixed fsin(int x) {
 
 // Automated runs (--shot) must never stop on a dialog.
 bool g_automated = false;
+
+// Game time elapsed in ms. Online, time() counts from the host's clock with
+// it, so both machines see the same date.
+uint64_t g_game_ms = 0;
+
+// Fingerprint of everything the game state is made of, for online play's
+// check that both machines are still running the same game.
+uint64_t state_hash() {
+    uint64_t h = 0xcbf29ce484222325ull;
+    const auto mix = [&h](int64_t v) {
+        for (int i = 0; i < 8; ++i) h = (h ^ ((static_cast<uint64_t>(v) >> (8 * i)) & 0xff)) * 0x100000001b3ull;
+    };
+    mix(g_rand_state);
+    for (int t : timer) mix(t);
+    for (const auto& up : scheduler().instances()) {
+        const Process& p = *up;
+        if (!p.alive()) continue;
+        mix(p.id()), mix(static_cast<int>(p.status()));
+        mix(p.x), mix(p.y), mix(p.z), mix(p.graph), mix(p.file), mix(p.angle), mix(p.size), mix(p.flags);
+    }
+    return h;
+}
 
 void show_fatal(const char* what) {
     SDL_Log("Error fatal: %s", what);
@@ -184,7 +207,8 @@ std::string shot_name(const std::string& path, int frame) {
 void set_mode(int width, int height, int /*depth*/) {
     if (width != render::width() || height != render::height())
         SDL_SetRenderLogicalPresentation(render::renderer(), width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    render::set_fullscreen(full_screen);
+    // Online, the options come from the host but the window is this machine's.
+    render::set_fullscreen(net::active() ? !net::local_window() : full_screen);
 }
 
 void set_mode(int mode) { set_mode(mode / 10000, mode % 10000); }
@@ -210,12 +234,20 @@ void select_joy(int /*n*/) {}
 
 void say(std::string_view text) { SDL_Log("%.*s", static_cast<int>(text.size()), text.data()); }
 
-int time() { return static_cast<int>(std::time(nullptr)); }
+int time() {
+    if (net::active()) return static_cast<int>(net::clock_epoch() + static_cast<int64_t>(g_game_ms / 1000));
+    return static_cast<int>(std::time(nullptr));
+}
 
 std::string ftime(std::string_view format, int t) {
-    const std::time_t tt = t;
     std::tm tm{};
-    localtime_s(&tm, &tt);
+    if (net::active()) {
+        const std::time_t tt = static_cast<std::time_t>(t) + net::clock_utc_offset();  // the host's local time
+        gmtime_s(&tm, &tt);
+    } else {
+        const std::time_t tt = t;
+        localtime_s(&tm, &tt);
+    }
     char buf[256];
     const size_t n = std::strftime(buf, sizeof buf, std::string(format).c_str(), &tm);
     return std::string(buf, n);
@@ -327,11 +359,13 @@ std::string chr(int code) {
 
 int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
     argv.assign(args, args + argc);
+    net::take_args(argv);
     std::string shot_path;
     std::vector<int> shot_frames{30};
     bool fast = false;
     std::vector<ScriptedKey> scripted;
     std::vector<ScriptedMouse> scripted_mouse;
+    int window_x = -1, window_y = -1;
     g_rand_state = static_cast<uint32_t>(std::time(nullptr));
     for (size_t i = 1; i < argv.size(); ++i) {
         const bool has_value = i + 1 < argv.size();
@@ -341,6 +375,10 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
         if (argv[i] == "--mouse" && has_value) scripted_mouse = parse_mouse(argv[i + 1]);
         if (argv[i] == "--seed" && has_value) g_rand_state = static_cast<uint32_t>(atoi(argv[i + 1]));
         if (argv[i] == "--fast") fast = true;
+        if (argv[i] == "--winpos" && has_value) {
+            const std::vector<int> v = split_ints(std::string(argv[i + 1]));
+            if (v.size() >= 2) window_x = v[0], window_y = v[1];
+        }
     }
 
     g_automated = !shot_path.empty();
@@ -350,16 +388,29 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
         return 1;
     }
     if (!render::init(options.title.c_str(), options.width, options.height, full_screen)) return 1;
+    if (window_x >= 0 && window_y >= 0) SDL_SetWindowPosition(render::window(), window_x, window_y);
     input::init();
     audio::init();
     SDL_StartTextInput(render::window());
 
     int exit_code = 0;
     try {
-        boot();
+        if (net::requested()) {
+            bool quit = false;
+            if (net::run_lobby(quit, shot_path)) {
+                g_rand_state = net::seed();
+                // Both machines must start exactly alike, so the game does not
+                // get to see either one's own command line.
+                argv.resize(1);
+            } else if (quit) {
+                g_exit_requested = true;
+            }
+        }
+        if (!g_exit_requested) boot();
 
         uint64_t last_frame_ticks = SDL_GetTicks();
-        int timer_advance = 0;  // ms not yet added to timer[]
+        int timer_carry = 0;  // ms not yet added to timer[]
+        int scripted_buttons = 0;
         int drawn = 0, frames = 0;
         uint64_t fps_window_start = last_frame_ticks;
         g_next_frame_ticks = last_frame_ticks + g_frame_ms;
@@ -369,34 +420,60 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
                 render::request_screenshot(shot_name(shot_path, frames));
             if (!shot_path.empty() && frames > shot_frames.back()) break;
 
-            // Like Fénix, key() sees the state copied before this frame's events
-            // are read, so it lags one frame behind.
-            input::update();
+            // This machine's input for the frame. Like Fénix, key() sees the
+            // state copied before this frame's events are read, so it lags one
+            // frame behind.
+            if (!net::active()) input::warp_pointer();
+            InputFrame local = input::begin_frame(g_automated);
             for (const ScriptedKey& k : scripted)
-                if (frames >= k.frame && frames < k.frame + k.frames) input::press(k.code);
+                if (frames >= k.frame && frames < k.frame + k.frames) local.set_key(k.code);
             SDL_Event e;
             while (SDL_PollEvent(&e)) {
                 if (e.type == SDL_EVENT_QUIT) g_exit_requested = true;
                 input::handle_event(e);
             }
+            input::end_frame(local);
             for (const ScriptedMouse& m : scripted_mouse) {
-                if (frames == m.frame) input::move_mouse(m.x, m.y, m.buttons);
-                if (m.buttons && frames == m.frame + m.frames) input::move_mouse(m.x, m.y, 0);
+                const bool press = frames == m.frame, release = m.buttons && frames == m.frame + m.frames;
+                if (!press && !release) continue;
+                local.mouse_buttons |= InputFrame::kMoved;
+                local.mouse_x = static_cast<int16_t>(m.x);
+                local.mouse_y = static_cast<int16_t>(m.y);
+                scripted_buttons = press ? m.buttons : 0;
             }
-            input::finish();
+            local.mouse_buttons |= static_cast<uint8_t>(scripted_buttons);
+
+            // Online, both players' input for this frame (waits for the other side).
+            if (net::active()) {
+                InputFrame first, second;
+                bool quit = false;
+                if (net::exchange(frames, local, first, second, quit)) {
+                    input::apply(first);
+                    input::set_second(second);
+                } else {
+                    if (quit) g_exit_requested = true;
+                    input::apply(local);
+                    input::set_second(InputFrame{});
+                }
+            } else {
+                input::apply(local);
+            }
+            const bool online = net::active();
 
             scheduler().run_frame();
+            if (online) net::report_hash(frames, state_hash());
             if (g_exit_requested) break;
 
             // gr_wait_frame()
             const uint64_t now = SDL_GetTicks();
-            timer_advance %= 10;
-            timer_advance += static_cast<int>(now - last_frame_ticks);
+            int elapsed = static_cast<int>(now - last_frame_ticks);
             last_frame_ticks = now;
+            // Automated and online runs: timers move as if every frame took its
+            // full time, so the game does the same on every run and machine.
+            if (fast || g_automated || online) elapsed = g_frame_ms;
             bool jump = false;
-            if (fast || !shot_path.empty()) {
-                // No pacing; timers advance as if every frame took its full time.
-                timer_advance = (timer_advance % 10) + g_frame_ms;
+            if (fast || g_automated) {
+                // No pacing.
             } else if (now > g_next_frame_ticks) {
                 g_next_frame_ticks = now > g_next_frame_ticks + g_frame_ms ? now + g_frame_ms : g_next_frame_ticks + g_frame_ms;
                 if (g_current_jump < g_max_jump) {
@@ -420,7 +497,10 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
                 ++drawn;
             }
 
-            for (int& t : timer) t += timer_advance / 10;
+            timer_carry += elapsed;
+            for (int& t : timer) t += timer_carry / 10;
+            timer_carry %= 10;
+            g_game_ms += static_cast<uint64_t>(elapsed);
 
             const uint64_t after = SDL_GetTicks();
             if (after - fps_window_start >= 1000) {
@@ -435,6 +515,7 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
         exit_code = 1;
     }
 
+    net::shutdown();
     scheduler().kill_all();
     scheduler().run_frame();  // sweeps every process
     audio::shutdown();

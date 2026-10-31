@@ -40,6 +40,7 @@ std::array<ScrollSetup, 10> g_scrolls{};
 
 std::unique_ptr<Map> g_background;
 std::string g_screenshot_path;
+void (*g_overlay)() = nullptr;
 
 int g_drawing_file = 0, g_drawing_graph = 0;
 uint32_t g_drawing_color = 0xffffffffu;
@@ -227,9 +228,16 @@ bool write_png(const std::string& path, int w, int h, const uint32_t* argb, int 
             uint8_t* d = &rgba[(size_t(y) * w + x) * 4];
             d[0] = (c >> 16) & 0xff, d[1] = (c >> 8) & 0xff, d[2] = c & 0xff, d[3] = (c >> 24) & 0xff;
         }
+    // Through write_file(), so online play keeps the guest's partida.png untouched.
+    std::vector<uint8_t> png;
+    const auto append = [](void* context, void* data, int size) {
+        auto* out = static_cast<std::vector<uint8_t>*>(context);
+        const auto* bytes = static_cast<const uint8_t*>(data);
+        out->insert(out->end(), bytes, bytes + size);
+    };
+    if (!stbi_write_png_to_func(append, &png, w, h, 4, rgba.data(), w * 4)) return false;
     const std::u8string u8(path.begin(), path.end());
-    const std::string native = std::filesystem::path(u8).string();
-    return stbi_write_png(native.c_str(), w, h, 4, rgba.data(), w * 4) != 0;
+    return write_file(std::filesystem::path(u8), png.data(), png.size());
 }
 
 void save_screenshot(const std::string& path) {
@@ -423,8 +431,11 @@ void draw_frame() {
         g_screenshot_path.clear();
     }
     compose();
+    if (g_overlay) g_overlay();
     SDL_RenderPresent(g_renderer);
 }
+
+void set_overlay(void (*draw)()) { g_overlay = draw; }
 
 void request_screenshot(std::string path) { g_screenshot_path = std::move(path); }
 

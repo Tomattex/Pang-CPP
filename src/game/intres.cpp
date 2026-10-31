@@ -828,11 +828,20 @@ fx::Task Int3_cuadro8::run() {  // jugar!
     ganando = 0;
     if (ops.p1_personaje != 0 && ops.p2_personaje == 0) players = 1;
     if (ops.p1_personaje != 0 && ops.p2_personaje != 0) players = 3;
-    if (ops.p2_control == 3 && players == 3) {
+    // (online) with player 2 online, JUGAR first connects to the other machine;
+    // in a session it just plays. Online is not the helper.
+    if (p2_online && !fx::net::active()) {
+        if (players == 3) {
+            spawn<Int3online>();
+            co_return;
+        }
+        p2_online = 0;
+    }
+    if (ops.p2_control == 3 && players == 3 && !p2_online) {
         cheto_ayudante = 1;
         players = 1;
     }
-    if (ops.p2_control != 3) cheto_ayudante = 0;
+    if (ops.p2_control != 3 || p2_online) cheto_ayudante = 0;
     if (modo_juego == 1 || modo_juego == 3) {
         timer[8] = 0;
         spawn<Musica>(0);
@@ -1329,6 +1338,7 @@ fx::Task Int3_cuadro16::run() {  // jugador2
     if (ops.p2_control == 1) graph = 451;
     if (ops.p2_control == 2) graph = 452;
     if (ops.p2_control == 3) graph = 453;
+    if (p2_online) graph = online_graph();  // (online)
     x = 600;
     y = 400;
     if (odd(ops.op_sombras)) {
@@ -1360,10 +1370,21 @@ fx::Task Int3_cuadro16::run() {  // jugador2
             }
             if (collision<Ratonera>() && (mouse.left || key(_enter))) {
                 while (mouse.left || key(_enter)) co_await frame();
+                const int control_before = ops.p2_control;  // (online)
                 ops.p2_control++;
                 //				if(ops.p2_control==ops.p1_control) ops.p2_control++; end
                 //				if(ops.p2_control>3) ops.p2_control=0; if(ops.p2_control==ops.p1_control) ops.p2_control++; end end
                 if (ops.p2_control > 3) ops.p2_control = 0;
+                // (online) after the helper comes online play, then the keyboard
+                // again; during a session player 2 stays online.
+                if (fx::net::active()) {
+                    ops.p2_control = control_before;
+                } else if (p2_online) {
+                    p2_online = 0;
+                } else if (control_before == 3) {
+                    p2_online = 1;
+                    ops.p2_control = 3;
+                }
                 if (ops.p2_control == 0) {
                     players = 3;
                     graph = 450;
@@ -1380,6 +1401,7 @@ fx::Task Int3_cuadro16::run() {  // jugador2
                     players = 3;
                     graph = 453;
                 }
+                if (p2_online) graph = online_graph();  // (online)
             }
             if (ancho == 1) {
                 ancho = 0;
@@ -1399,6 +1421,7 @@ fx::Task Int3_cuadro16::run() {  // jugador2
                     players = 3;
                     graph = 453;
                 }
+                if (p2_online) graph = online_graph();  // (online)
             }
         } else {
             ancho = 1;

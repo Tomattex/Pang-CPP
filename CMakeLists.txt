@@ -9,6 +9,19 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)  # used by tools/compile.bat
 
+# --- Relay server (online play) ------------------------------------------------
+# A small standalone program with no SDL, so it also builds on a Linux server:
+#   cmake -S . -B build-relay -DPIXPANG_RELAY_ONLY=ON && cmake --build build-relay
+option(PIXPANG_RELAY_ONLY "Build only the online relay server" OFF)
+add_executable(pixpang-relay src/tools/relay.cpp src/engine/socket.cpp)
+target_include_directories(pixpang-relay PRIVATE src)
+if(WIN32)
+    target_link_libraries(pixpang-relay PRIVATE ws2_32 iphlpapi)
+endif()
+if(PIXPANG_RELAY_ONLY)
+    return()
+endif()
+
 include(FetchContent)
 
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
@@ -36,10 +49,34 @@ add_library(fxrt STATIC
     src/engine/crash.cpp
     src/engine/render.cpp
     src/engine/runtime.cpp
+    src/engine/socket.cpp
+    src/engine/net.cpp
 )
 target_include_directories(fxrt PUBLIC src)
 target_include_directories(fxrt SYSTEM PRIVATE third_party/stb third_party/jar_xm)
 target_link_libraries(fxrt PUBLIC SDL3::SDL3-static)
+if(WIN32)
+    target_link_libraries(fxrt PUBLIC ws2_32 iphlpapi)
+endif()
+
+# Online play only connects builds of the same code: the git commit names it.
+execute_process(COMMAND git rev-parse --short=12 HEAD WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
+                OUTPUT_VARIABLE PIXPANG_BUILD_ID OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT PIXPANG_BUILD_ID)
+    set(PIXPANG_BUILD_ID "dev")
+endif()
+# Configure again when the commit changes, so the ID never falls behind.
+if(EXISTS ${CMAKE_SOURCE_DIR}/.git/HEAD)
+    file(READ ${CMAKE_SOURCE_DIR}/.git/HEAD PIXPANG_GIT_HEAD)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/.git/HEAD)
+    if(PIXPANG_GIT_HEAD MATCHES "^ref: ([^\n]+)" AND EXISTS ${CMAKE_SOURCE_DIR}/.git/${CMAKE_MATCH_1})
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/.git/${CMAKE_MATCH_1})
+    endif()
+    if(EXISTS ${CMAKE_SOURCE_DIR}/.git/packed-refs)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/.git/packed-refs)
+    endif()
+endif()
+set_source_files_properties(src/engine/net.cpp PROPERTIES COMPILE_DEFINITIONS "PIXPANG_BUILD_ID=\"${PIXPANG_BUILD_ID}\"")
 
 # Third-party C decoders: build them quietly.
 set_source_files_properties(src/engine/codecs_impl.c PROPERTIES COMPILE_OPTIONS "$<$<C_COMPILER_ID:MSVC>:/W0>")

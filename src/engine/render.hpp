@@ -75,6 +75,8 @@ void window_to_logical(float wx, float wy, float& lx, float& ly);
 
 // Draws the whole frame: background, processes and texts sorted by z, mouse.
 void draw_frame();
+// Something the engine draws on top of every frame shown (not in get_screen()).
+void set_overlay(void (*draw)());
 
 // Saves the next drawn frame as a PNG.
 void request_screenshot(std::string path);

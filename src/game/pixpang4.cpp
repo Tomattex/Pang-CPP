@@ -1,6 +1,7 @@
 // pixpang.prg, líneas 3369 al final: opciones, editor de pantallas, cocodrilo,
 // volador, controladores, modo safari, transiciones, nubes y guardado del tour.
 #include <initializer_list>
+#include <optional>
 
 #include "game/game.hpp"
 
@@ -813,7 +814,17 @@ fx::Task Controlador_player2::run() {
         x = P(father).x;
         y = P(father).y;
         while (ready == 0) co_await frame();
-        if (ops.p2_control == 0) {  // teclado
+        // (online) player 2 plays on the other machine, with its keyboard or
+        // joystick: key() and get_joy_*() read that machine's. Once the session
+        // is over nobody controls them.
+        int control = ops.p2_control;
+        std::optional<fx::input::SecondPlayer> remote;
+        if (p2_online) {
+            control = fx::net::active() ? fx::net::guest_control() : -1;
+            remote.emplace();
+            for (int& boton : botones.p2) boton = 0;
+        }
+        if (control == 0) {  // teclado
             if (key(_left)) botones.p2[0] = 1;
             else botones.p2[0] = 0;
             if (key(_right)) botones.p2[1] = 1;
@@ -827,7 +838,7 @@ fx::Task Controlador_player2::run() {
             if (key(_z)) botones.p2[5] = 1;
             else botones.p2[5] = 0;
         }
-        if (ops.p2_control == 1) {  // raton
+        if (control == 1) {  // raton
             if (raton == 0) {
                 raton = 1;
                 rata = spawn<Puntero_raton>();
@@ -851,7 +862,7 @@ fx::Task Controlador_player2::run() {
             if (mouse.middle) botones.p2[5] = 1;
             else botones.p2[5] = 0;
         }
-        if (ops.p2_control == 2) {  // joystick
+        if (control == 2) {  // joystick
             if (get_joy_position(0) < -10000) botones.p2[0] = 1;
             else botones.p2[0] = 0;
             if (get_joy_position(0) > 10000) botones.p2[1] = 1;
@@ -865,6 +876,7 @@ fx::Task Controlador_player2::run() {
             if (get_joy_button(2) || get_joy_button(3)) botones.p2[5] = 1;
             else botones.p2[5] = 0;
         }
+        remote.reset();  // (online) not across the frame
         co_await frame();
     }
 }
