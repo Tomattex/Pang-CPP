@@ -1,0 +1,75 @@
+name: Servidor en Linux
+
+# The game server (src/tools/server.cpp) is meant to run for months on a Linux
+# VPS: build it as Debian 13 would (g++ 14) with no warnings, then load it hard
+# (tools/server_stress.py) under AddressSanitizer + LeakSanitizer, and as a
+# normal Release build for three rounds in a row to watch memory and
+# descriptors.
+on:
+  push:
+    paths:
+      - 'src/tools/server.cpp'
+      - 'src/engine/socket.*'
+      - 'tools/server_stress.py'
+      - 'CMakeLists.txt'
+      - '.github/workflows/server.yml'
+  workflow_dispatch:
+
+jobs:
+  server:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CXX: g++-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compilar (Release, y Debug con sanitizers)
+        run: |
+          cmake -S . -B build-server -DPIXPANG_SERVER_ONLY=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-Werror
+          cmake --build build-server
+          cmake -S . -B build-asan -DPIXPANG_SERVER_ONLY=ON -DCMAKE_BUILD_TYPE=Debug -DPIXPANG_SANITIZE=ON -DCMAKE_CXX_FLAGS=-Werror
+          cmake --build build-asan
+
+      - name: Carga con AddressSanitizer + LeakSanitizer
+        env:
+          ASAN_OPTIONS: detect_leaks=1:log_path=/tmp/asan
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1:log_path=/tmp/ubsan
+        run: |
+          ulimit -n 8192
+          ./build-asan/bin/pixpang-server 7801 > asan-server.log 2>&1 &
+          pid=$!
+          sleep 1
+          python3 tools/server_stress.py 7801 150 100 --pid $pid --report asan.csv
+          kill -TERM $pid
+          set +e
+          wait $pid
+          code=$?
+          set -e
+          tail -n 1 asan-server.log
+          if ls /tmp/asan.* /tmp/ubsan.* > /dev/null 2>&1; then cat /tmp/asan.* /tmp/ubsan.* 2> /dev/null; exit 1; fi
+          echo "salida del servidor: $code"
+          exit $code
+
+      - name: Tres tandas seguidas contra el mismo proceso (Release)
+        run: |
+          ulimit -n 8192
+          ./build-server/bin/pixpang-server 7802 > release-server.log 2>&1 &
+          pid=$!
+          sleep 1
+          for round in 1 2 3; do
+            echo "--- tanda $round"
+            python3 tools/server_stress.py 7802 150 150 --pid $pid --report release$round.csv
+          done
+          kill -TERM $pid
+          wait $pid
+          tail -n 1 release-server.log
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: servidor
+          path: |
+            *.csv
+            *.log
+          retention-days: 7
