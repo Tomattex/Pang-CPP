@@ -34,6 +34,9 @@
 #if defined(_WIN32) && defined(_DEBUG)
 #include <crtdbg.h>
 #endif
+#ifdef __GLIBC__
+#include <malloc.h>  // malloc_trim
+#endif
 
 namespace {
 
@@ -329,7 +332,13 @@ int main(int argc, char** argv) {
         }
         const auto now = Clock::now();
         for (Client& c : g_clients) check_timeouts(c, now);
+        const bool was_busy = !g_clients.empty();
         sweep();
+#ifdef __GLIBC__
+        // Nobody left: hand the memory the last burst used back to the system
+        // (glibc keeps freed pages otherwise, and the server lives for months).
+        if (was_busy && g_clients.empty()) malloc_trim(0);
+#endif
     }
     note("cerrando (%zu conexiones abiertas)", g_clients.size());
     g_rooms.clear();
