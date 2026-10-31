@@ -40,8 +40,8 @@ if(PIXPANG_SERVER_ONLY)
 endif()
 
 # The game server the Online screen uses when online.cfg names none
-# (address[:port]), e.g. -DPIXPANG_DEFAULT_SERVER=pang.example.com
-set(PIXPANG_DEFAULT_SERVER "" CACHE STRING "Game server used when online.cfg names none")
+# (address[:port]; the port defaults to 7778).
+set(PIXPANG_DEFAULT_SERVER "pix.toms3.cc" CACHE STRING "Game server used when online.cfg names none")
 
 include(FetchContent)
 

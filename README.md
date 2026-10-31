@@ -168,9 +168,10 @@ journalctl -u pixpang-server -f     # salas que se abren, partidas que empiezan 
 
 Hay que abrir el puerto TCP 7778 en el firewall del VPS (y en el del proveedor, si tiene uno).
 
-Los jugadores usan el servidor que diga `servidor=<dirección>[:puerto]` en su `online.cfg`, o si
-está vacío el que se fijó al compilar el juego: `-DPIXPANG_DEFAULT_SERVER=<dirección>` en el
-`cmake` del juego (así nadie tiene que configurar nada).
+El juego usa `pix.toms3.cc` (puerto 7778) salvo que `online.cfg` diga otro en
+`servidor=<dirección>[:puerto]`; otro servidor por defecto se fija al compilar con
+`-DPIXPANG_DEFAULT_SERVER=<dirección>`. Si el dominio está en Cloudflare, su registro tiene que
+ser "DNS only" (nube gris): el proxy solo deja pasar HTTP.
 
 Para pruebas automáticas: `--net host[:puerto]` espera jugadores desde que arranca (y de nuevo
 después de cada sesión), `--net join:<ip o código de sala>` se une, `--net-server <servidor>` y
