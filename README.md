@@ -81,6 +81,15 @@ El juego acepta las mismas opciones que el original (`--nosound`, `--nomusic`, `
 | `--winpos x,y` | posición de la ventana (para tener dos juegos lado a lado) |
 | `--paced` | con `--shot`, igual respeta el ritmo de 60 frames por segundo (los timers siguen avanzando un frame entero) |
 
+## Colores de 16 bits (agregado del port)
+
+El original dibujaba en una pantalla de 16 bits (RGB565), así que los degradados se veían con
+bandas. El port dibuja en 24 bits, pero en **Opciones** hay una fila más, **Colores de 16 bits**,
+que pasa cada gráfico por RGB565 y lo devuelve como lo mostraba el original (bits replicados:
+231, 239, 247, 255, medido en capturas del original). Se guarda en `video.cfg`; `opciones.dat`
+sigue con el formato del original. Solo cambia cómo se ve en esa máquina: en una partida online
+cada uno elige el suyo.
+
 ## Online para dos (agregado del port)
 
 No existe en el original: es un extra que no cambia nada del juego cuando no se usa.

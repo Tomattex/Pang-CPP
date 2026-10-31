@@ -206,8 +206,11 @@ SDL_Texture* Font::atlas(SDL_Renderer* renderer) {
         if (atlas_tex_) {
             SDL_SetTextureBlendMode(atlas_tex_, SDL_BLENDMODE_BLEND);
             SDL_SetTextureScaleMode(atlas_tex_, SDL_SCALEMODE_NEAREST);
-            SDL_UpdateTexture(atlas_tex_, nullptr, atlas_px_.data(), atlas_w_ * 4);
         }
+    }
+    if (atlas_tex_ && atlas_look_ != colors16_generation()) {
+        upload_pixels(atlas_tex_, atlas_px_.data(), atlas_w_, atlas_h_);
+        atlas_look_ = colors16_generation();
     }
     return atlas_tex_;
 }

@@ -78,11 +78,38 @@ SDL_Texture* Map::texture(SDL_Renderer* renderer) {
         SDL_SetTextureScaleMode(tex_, SDL_SCALEMODE_NEAREST);
         dirty_ = true;
     }
-    if (dirty_) {
-        SDL_UpdateTexture(tex_, nullptr, px_.data(), w_ * 4);
+    if (dirty_ || look_ != colors16_generation()) {
+        upload_pixels(tex_, px_.data(), w_, h_);
         dirty_ = false;
+        look_ = colors16_generation();
     }
     return tex_;
+}
+
+// --- The 16-bit look -----------------------------------------------------------
+
+namespace {
+bool g_colors16 = false;
+uint32_t g_colors16_generation = 1;
+}  // namespace
+
+void set_colors16(bool on) {
+    if (on == g_colors16) return;
+    g_colors16 = on;
+    ++g_colors16_generation;
+}
+bool colors16() { return g_colors16; }
+uint32_t colors16_generation() { return g_colors16_generation; }
+
+void upload_pixels(SDL_Texture* tex, const uint32_t* px, int w, int h) {
+    if (!g_colors16) {
+        SDL_UpdateTexture(tex, nullptr, px, w * 4);
+        return;
+    }
+    std::vector<uint32_t> q(px, px + static_cast<size_t>(w) * h);
+    for (uint32_t& p : q)
+        if (p >> 24) p = (p & 0xff000000u) | (rgb565_to_argb(argb_to_565(p | 0xff000000u)) & 0xffffffu);
+    SDL_UpdateTexture(tex, nullptr, q.data(), w * 4);
 }
 
 // --- Library -------------------------------------------------------------------

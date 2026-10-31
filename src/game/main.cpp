@@ -31,6 +31,7 @@ fx::Task Main::run() {
     bool window_arg = false;
 
     select_joy(0);
+    load_video_settings();  // (port)
     if (pixpangcd == 1) ops.cd_audio = 0;
     if (arg(1) == "/?" || arg(1) == "--help") {
         spawn<Info>();

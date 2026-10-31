@@ -270,6 +270,8 @@ bool hud_mirror_text(int x, int y, int align) {
 
 // --- Shared with the translated code -----------------------------------------------------------
 
+std::string shown_language() { return current_language(); }
+
 int online_graph() {
     constexpr int kCode = 454;  // free in pixpang.fpg, after the other controls (450-453)
     fx::Library* lib = fx::graphics().library(0);

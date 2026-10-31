@@ -95,7 +95,19 @@ private:
     std::vector<Point> cpoints_;  // {-1,-1} = undefined
     SDL_Texture* tex_ = nullptr;
     bool dirty_ = true;
+    uint32_t look_ = 0;  // colors16_generation() of the GPU copy
 };
+
+// --- The 16-bit look (port option) ---------------------------------------------
+// The original drew everything on a 16-bit screen. With this on, every bitmap
+// and font goes through RGB565 on its way to the GPU (expanded back the way the
+// original's screen showed it: argb_to_565() / rgb565_to_argb()), so gradients
+// show the same bands. Only how this machine draws: no game state changes.
+void set_colors16(bool on);
+bool colors16();
+uint32_t colors16_generation();  // changes with the setting: textures upload again
+// SDL_UpdateTexture() for a whole texture of `w` x `h` ARGB pixels, honouring it.
+void upload_pixels(SDL_Texture* tex, const uint32_t* px, int w, int h);
 
 // --- Libraries (FPG files) -----------------------------------------------------
 

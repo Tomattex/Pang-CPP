@@ -7,6 +7,7 @@
 #include "game/globals.hpp"
 #include "game/online.hpp"
 #include "game/procs.hpp"
+#include "game/video.hpp"
 
 using namespace fx;
 

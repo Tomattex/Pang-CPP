@@ -35,6 +35,10 @@ std::string online_name(int player, const std::string& otherwise);
 // The online screens' look and words.
 void setup_online();
 
+// The lng file name of the language this machine shows (its own one when it
+// joined someone's game), for the port's own words.
+std::string shown_language();
+
 // The end of JUGAR, where the game starts (intres.cpp). Int3online gets there
 // once player 2 joined.
 void empieza_partida(Proc& self);

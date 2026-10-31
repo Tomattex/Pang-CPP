@@ -1477,8 +1477,11 @@ fx::Task Int3ops::run() {
     // dificultad
     write(fnt1, 50, 440, 0, textos[63]);
     write_int(fnt1, 600, 440, 0, &ops.dificultad);
-    // volver
-    write(fnt1, 300, 480, 0, textos[56]);
+    // (port) colores de 16 bits
+    write(fnt1, 50, 480, 0, colors16_label());
+    // volver (port: una fila más abajo)
+    write(fnt1, 300, 520, 0, textos[56]);
+    testox[0] = write(fnt1, 600, 480, 0, fx::colors16() ? textos[33] : textos[34]);
     if (ops.ventana == 0) {
         testox[2] = write(fnt1, 600, 200, 0, textos[33]);
     } else {
@@ -1517,7 +1520,7 @@ fx::Task Int3ops::run() {
             while (key(_up)) co_await frame();
             eligiendo--;
         }
-        if (key(_down) && eligiendo < 8) {
+        if (key(_down) && eligiendo < 9) {
             while (key(_down)) co_await frame();
             eligiendo++;
         }
@@ -1609,7 +1612,14 @@ fx::Task Int3ops::run() {
             if (key(_right) && ops.dificultad < 3) ops.dificultad++;
             while (key(_left) || key(_right)) co_await frame();
         }
-        if (eligiendo == 8 && key(_enter)) {
+        if (eligiendo == 8 && (key(_enter) || key(_left) || key(_right))) {  // (port)
+            while (key(_enter) || key(_left) || key(_right)) co_await frame();
+            toggle_colors16();
+            delete_text(testox[0]);
+            set_text_color(color_texto[0]);
+            testox[0] = write(fnt1, 600, 480, 0, fx::colors16() ? textos[33] : textos[34]);
+        }
+        if (eligiendo == 9 && key(_enter)) {
             while (key(_enter)) co_await frame();
             let_me_alone();
             delete_text(all_text);

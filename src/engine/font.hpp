@@ -70,6 +70,7 @@ private:
     std::vector<uint32_t> atlas_px_;
     int atlas_w_ = 0, atlas_h_ = 0;
     SDL_Texture* atlas_tex_ = nullptr;
+    uint32_t atlas_look_ = 0;  // colors16_generation() of atlas_tex_
 };
 
 class Fonts {
