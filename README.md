@@ -143,10 +143,27 @@ juego la hace divergir, se corta con un aviso. Ver una reinicia el juego en el l
 cierra), y al terminar arranca una corrida nueva que va directo a la pantalla Online
 (`--online=<sección>` en su línea de comandos).
 
+### Ranking online
+
+El original tenía uno a medio hacer (`enviarecords()` comentado en el game over). Acá cada
+partida que termina va sola al ranking del servidor de partidas si el jugador de esa máquina
+eligió un apodo y no usó trucos (el ayudante del menú no cuenta como truco): el juego primero
+pregunta si el puntaje entra entre los 10 mejores de su modo y solo entonces manda la
+repetición. Si entra, aparece "¡Entraste al ranking online! Puesto N". En una partida online
+el host manda el del jugador 1 y el invitado el del 2. Hay ranking de Locura, Aventura y Safari
+(el personalizado no, porque cada uno tiene sus pantallas).
+
+En **Online → Ranking**, Intro sobre el modo lo cambia, e Intro sobre un puntaje descarga su
+repetición y la muestra; al terminar se vuelve ahí. El servidor no puede re-ejecutar las
+partidas (no tiene el juego), así que confía en lo que le mandan: la repetición queda a la vista
+de todos.
+
 ### El servidor de partidas
 
 `pixpang-server` (`src/tools/server.cpp`) guarda la lista de partidas abiertas y hace de puente
-entre los dos jugadores: nadie abre puertos y nadie ve la IP de nadie. Es un programa aparte, sin
+entre los dos jugadores: nadie abre puertos y nadie ve la IP de nadie. También guarda el ranking
+en una carpeta (`index.tsv` y la repetición de cada puntaje, hasta 4 MB cada una; 30 puntajes en
+total), el segundo argumento: `pixpang-server [puerto] [carpeta]`, por defecto `./ranking`. Es un programa aparte, sin
 SDL, que en cuanto empareja a dos solo pasa bytes de uno al otro. Está pensado para quedar
 andando meses: cada conexión tiene tiempo límite en cada estado, la memoria por conexión está
 acotada (si uno manda más rápido de lo que el otro lee, se le deja de leer y TCP lo frena) y hay
@@ -156,7 +173,8 @@ en GitHub Actions, se compila con g++ 14 sin warnings y se carga con AddressSani
 LeakSanitizer (`.github/workflows/server.yml`).
 
 En un VPS con Debian 13 (el repo es privado: `git clone` pide tu usuario y un token de GitHub
-como contraseña; el servidor solo necesita `CMakeLists.txt`, `src/tools/server.cpp` y `src/engine/socket.*`):
+como contraseña; el servidor solo necesita `CMakeLists.txt`, `src/tools/server.cpp`, `src/engine/socket.*`,
+`src/engine/bytes.hpp` y `src/engine/input.hpp`):
 
 ```sh
 sudo apt install g++ cmake git
@@ -175,7 +193,8 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-ExecStart=/usr/local/bin/pixpang-server 7778
+ExecStart=/usr/local/bin/pixpang-server 7778 /var/lib/pixpang-server
+StateDirectory=pixpang-server
 DynamicUser=yes
 Restart=always
 RestartSec=2
@@ -191,7 +210,7 @@ WantedBy=multi-user.target
 
 ```sh
 sudo systemctl daemon-reload && sudo systemctl enable --now pixpang-server
-journalctl -u pixpang-server -f     # salas que se abren, partidas que empiezan y terminan
+journalctl -u pixpang-server -f     # salas, partidas y puntajes que entran al ranking
 ```
 
 Hay que abrir el puerto TCP 7778 en el firewall del VPS (y en el del proveedor, si tiene uno).

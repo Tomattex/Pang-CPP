@@ -158,5 +158,6 @@ void reset_globals() {
     fmars_song = 0;
     p2_online = 0;  // online.hpp
     seccion_online = kSeccionPartidas;
+    modo_ranking = 1;
     volver_online = 0;
 }

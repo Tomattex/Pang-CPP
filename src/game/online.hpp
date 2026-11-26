@@ -13,7 +13,11 @@
 //    to the return to the title, where the player is asked whether to keep
 //    it. The Online screen's Repeticiones section lists them; watching one
 //    starts the run over and, afterwards, the new run comes straight back to
-//    that screen (--online=<section> on its command line).
+//    that screen (--online=<section>[,<mode>] on its command line).
+//  - The online ranking (engine/ranking.hpp): a game that ends goes to the
+//    game server's ranking of its mode if this machine's player has a
+//    nickname and used no cheats. The Online screen's Ranking section shows
+//    it, and each score's replay.
 #include <cstdint>
 #include <string>
 
@@ -27,13 +31,14 @@
 inline uint8_t p2_online = 0;
 
 // The Online screen's sections, and the one it opens on.
-inline constexpr int kSeccionPartidas = 0, kSeccionRepeticiones = 1, kSecciones = 2;
+inline constexpr int kSeccionPartidas = 0, kSeccionRanking = 1, kSeccionRepeticiones = 2, kSecciones = 3;
 inline int seccion_online = kSeccionPartidas;
+inline int modo_ranking = 1;  // the Ranking section's mode (modo_juego: 1 locura, 2 aventura, 3 safari)
 // The run started with --online=<section> (back from watching a replay): the
 // title goes straight to the Online screen.
 inline uint8_t volver_online = 0;
 
-// Reads --online=<section> from the command line (Main).
+// Reads --online=<section>[,<ranking mode>] from the command line (Main).
 void lee_args_online();
 
 // A game starts (Inicio, on every level, and Modo_safari) or is over (the

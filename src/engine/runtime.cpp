@@ -19,6 +19,7 @@
 #include "engine/journal.hpp"
 #include "engine/net.hpp"
 #include "engine/process.hpp"
+#include "engine/ranking.hpp"
 #include "engine/render.hpp"
 #include "engine/replay.hpp"
 #include "engine/text.hpp"
@@ -396,6 +397,7 @@ void start_run(journal::Boot boot, bool write_saved_data) {
     g_timer_carry = 0;
     journal::begin(std::move(boot));
     replay::new_run();
+    ranking::new_run();
 }
 
 // A run of this machine's own starting now.
@@ -413,6 +415,7 @@ journal::Boot own_boot(uint32_t seed, std::vector<std::string> args) {
 void apply_event(const journal::Event& e) {
     net::apply_event(e);
     replay::apply_event(e);
+    ranking::apply_event(e);
     journal::add_event(e.kind, e.data);
 }
 
@@ -661,6 +664,7 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
                 if (g_exit_requested) break;
             }
             // A replay to watch (this machine's run starts over afterwards).
+            ranking::poll();
             if (std::optional<replay::Watch> w = replay::poll()) {
                 watch(*w, program_args);
                 last_frame_ticks = SDL_GetTicks();

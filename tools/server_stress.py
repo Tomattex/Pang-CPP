@@ -1,6 +1,6 @@
 # Load test for pixpang-server (src/tools/server.cpp): simulated clients doing
-# everything a client can do, plus misbehaving ones, while the server's memory
-# and open handles are sampled. Runs on the same machine as the server: every
+# everything a client can do (rooms, games, ranking scores and their replays),
+# plus misbehaving ones, while the server's memory and open handles are sampled. Runs on the same machine as the server: every
 # simulated client uses its own 127.x.y.z address, so the per-address limits
 # are exercised too.
 #
@@ -12,6 +12,7 @@ import argparse
 import os
 import random
 import socket
+import struct
 import sys
 import threading
 import time
@@ -262,9 +263,123 @@ def do_too_many(src):
     note("too_many")
 
 
+# --- Ranking ---------------------------------------------------------------------------------
+
+def pstr(text):
+    b = text.encode()
+    return struct.pack("<I", len(b)) + b
+
+
+def replay_bytes(nick, mode, points, player, body):
+    """A replay as engine/replay.cpp writes it: header, then (here) random bytes."""
+    pts = (points, 0) if player == 0 else (0, points)
+    head = struct.pack("<IH", 0x50525850, 1) + pstr("stress") + struct.pack("<qiii", 0, mode, 3, 3)
+    head += pstr(nick if player == 0 else "otro") + pstr(nick if player == 1 else "otro")
+    head += struct.pack("<iii", pts[0], pts[1], 90)
+    return head + random.randbytes(body)
+
+
+def read_all_lines(c):
+    lines = []
+    while True:
+        try:
+            lines.append(c.line())
+        except EOFError:
+            return lines
+
+
+def do_score(src):
+    player, mode = random.randint(0, 1), random.choice((1, 2, 3))
+    points = random.randint(1, 1_000_000)
+    data = replay_bytes("Pepe ñ%d" % random.randrange(99), mode, points, player, random.randint(100, 300_000))
+    mismatch = random.random() < 0.1  # the header says other points than the line
+    c = Line(src, timeout=30)
+    c.send(f"PXSERVER 1 SCORE\t{player}\t{mode}\t{points + (1 if mismatch else 0)}\t{len(data)}\n")
+    answer = c.line()
+    if answer == "NO" or answer == "ERROR busy":
+        note("score_no")
+        return c.close()
+    if answer != "SEND":
+        fail("score got " + answer)
+        return c.close()
+    if random.random() < 0.1:  # leaves halfway through
+        c.send(data[: len(data) // 2])
+        c.close(abrupt=random.random() < 0.5)
+        return note("score_vanish")
+    for i in range(0, len(data), 65536):
+        c.send(data[i:i + 65536])
+    result = c.line()
+    if mismatch:
+        if not result.startswith("ERROR"):
+            fail("mismatched score got " + result)
+    elif not (result.startswith("RANK ") or result == "NO"):
+        fail("score upload got " + result)
+    c.close()
+    note("score")
+
+
+def do_score_bad(src):
+    c = Line(src)
+    line = random.choice(("PXSERVER 1 SCORE\t0\t0\t10\t100\n", "PXSERVER 1 SCORE\t2\t1\t10\t100\n",
+                          "PXSERVER 1 SCORE\t0\t1\t10\t999999999\n", "PXSERVER 1 SCORE\t0\t1\t-5\t100\n",
+                          "PXSERVER 1 REPLAY\tNOPE\n", "PXSERVER 1 SCORE\t0\n"))
+    c.send(line)
+    try:
+        got = c.line()
+        if not got.startswith("ERROR"):
+            fail("bad ranking request %r got %s" % (line, got))
+    except EOFError:
+        pass  # a line the server does not take is closed
+    c.close()
+    note("score_bad")
+
+
+def do_ranking(src):
+    mode = random.choice((1, 2, 3))
+    c = Line(src)
+    c.send(f"PXSERVER 1 RANKING\t{mode}\n")
+    lines = read_all_lines(c)
+    c.close()
+    if not lines or lines[-1] != "END":
+        return fail("ranking did not end with END: %r" % lines[-3:])
+    scores = [l.split("\t") for l in lines[:-1]]
+    if len(scores) > 10 or any(len(f) != 8 or f[0] != "SCORE" for f in scores):
+        return fail("bad ranking lines %r" % lines[:3])
+    points = [int(f[3]) for f in scores]
+    if points != sorted(points, reverse=True):
+        fail("ranking out of order %r" % points)
+    note("ranking")
+    if scores and random.random() < 0.5:
+        do_download(src, random.choice(scores)[1])
+
+
+def do_download(src, score_id):
+    c = Line(src, timeout=30)
+    c.send(f"PXSERVER 1 REPLAY\t{score_id}\n")
+    head = c.line()
+    if head.startswith("ERROR"):  # pushed out of the top meanwhile, or the server is busy
+        note("download_gone")
+        return c.close()
+    f = head.split("\t")
+    if f[0] != "DATA":
+        fail("replay got " + head)
+        return c.close()
+    size, buf = int(f[1]), bytearray(c.buf)
+    while len(buf) < size:
+        d = c.s.recv(65536)
+        if not d:
+            break
+        buf += d
+    c.close()
+    if len(buf) != size or buf[:4] != b"PXRP":
+        return fail("replay download %d/%d bytes" % (len(buf), size))
+    note("download")
+
+
 SCENARIOS = [(do_list, 1), (do_host_vanish, 1), (do_pair, 2), (do_slow_reader, 2), (do_garbage, 1), (do_idle, 1),
-             (do_join_bad, 1), (do_waiting_host, 1), (do_too_many, 1)]
-WEIGHTS = [6, 4, 6, 1, 2, 1, 2, 2, 1]
+             (do_join_bad, 1), (do_waiting_host, 1), (do_too_many, 1), (do_score, 1), (do_score_bad, 1),
+             (do_ranking, 1)]
+WEIGHTS = [6, 4, 6, 1, 2, 1, 2, 2, 1, 4, 1, 3]
 
 
 def worker(n):

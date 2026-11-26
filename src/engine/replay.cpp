@@ -13,6 +13,7 @@
 #include "engine/files.hpp"
 #include "engine/net.hpp"
 #include "engine/overlay.hpp"
+#include "engine/ranking.hpp"
 
 // stb_image_write's deflate (stb_impl.cpp), which its header does not declare.
 extern "C" unsigned char* stbi_zlib_compress(unsigned char* data, int data_len, int* out_len, int quality);
@@ -61,6 +62,7 @@ std::vector<Info> g_list;
 
 struct Request {
     std::string file, back_arg;
+    std::vector<uint8_t> bytes;  // instead of a file
 };
 std::optional<Request> g_request;
 
@@ -134,8 +136,8 @@ bool read_header(Reader& r, Info& info) {
 }
 
 std::optional<Watch> load(const Request& request) {
-    if (!plain_name(request.file)) return std::nullopt;
-    const auto data = read_file(folder() / request.file);
+    std::optional<std::vector<uint8_t>> data = request.bytes;
+    if (data->empty()) data = plain_name(request.file) ? read_file(folder() / request.file) : std::nullopt;
     if (!data) return std::nullopt;
     Reader r{*data};
     Watch w;
@@ -247,7 +249,7 @@ void game_started(const Info& info) {
     g_question.reset();  // a new game: the last one's question goes
 }
 
-void game_ended(int points0, int points1, int level) {
+void game_ended(int points0, int points1, int level, const std::string& server, int ranked_player) {
     if (busy() || !g_game) return;
     Question q;
     q.journal = journal::snapshot();
@@ -259,6 +261,8 @@ void game_ended(int points0, int points1, int level) {
     q.info.date = std::time(nullptr);
     q.info.seconds = seconds_from(q.journal, q.start);
     q.asked_at = SDL_GetTicks();
+    if (ranked_player == 0 || ranked_player == 1)
+        ranking::submit(server, encode(q), ranked_player, q.info.mode, q.info.points[ranked_player]);
     g_question = std::move(q);
     g_game.reset();
 }
@@ -277,7 +281,12 @@ void remove(const std::string& file) {
 
 void watch(const std::string& file, const std::string& back_arg) {
     if (busy() || net::active()) return;
-    g_request = Request{file, back_arg};
+    g_request = Request{file, back_arg, {}};
+}
+
+void watch_data(std::vector<uint8_t> bytes, const std::string& back_arg) {
+    if (busy() || net::active() || bytes.empty()) return;
+    g_request = Request{{}, back_arg, std::move(bytes)};
 }
 
 void set_words(std::string (*words)(Text)) {

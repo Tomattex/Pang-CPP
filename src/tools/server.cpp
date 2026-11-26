@@ -4,13 +4,22 @@
 // else's address. Once two players are paired the server just passes bytes
 // between them without looking at them.
 //
-//   pixpang-server [port]          (default 7778)
+// It also keeps the online ranking: the best scores of each mode, each with
+// the replay of its game (engine/replay.hpp), in a folder of its own.
+//
+//   pixpang-server [port] [ranking folder]     (default 7778, ./ranking)
 //
 // Protocol: one text line from the client ('\t' between fields), then:
 //   PXSERVER 1 HOST <nick> <mode> <level>   ROOM <code>, then PEER <guest's nick> when someone joins;
 //                                           the host sends PING lines while it waits
 //   PXSERVER 1 LIST                         GAME <code> <nick> <mode> <level> per open room, END
 //   PXSERVER 1 JOIN <code> <nick>           PEER <host's nick>  (or ERROR room)
+//   PXSERVER 1 SCORE <player> <mode> <points> <bytes>
+//                                           SEND if it makes the ranking (else NO); then the client
+//                                           sends the replay's bytes and gets RANK <place> (or NO)
+//   PXSERVER 1 RANKING <mode>               SCORE <id> <nick> <points> <level> <date> <seconds> <players>
+//                                           per score, best first, END
+//   PXSERVER 1 REPLAY <id>                  DATA <bytes> and the replay's bytes (or ERROR replay)
 // After PEER the connection carries the game's own messages, untouched.
 //
 // Built to run unattended for months: every connection has a timeout in every
@@ -23,12 +32,16 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <list>
 #include <map>
 #include <random>
 #include <string>
 #include <vector>
 
+#include "engine/bytes.hpp"
 #include "engine/socket.hpp"
 
 #if defined(_WIN32) && defined(_DEBUG)
@@ -43,6 +56,7 @@ namespace {
 using namespace fx;
 using Clock = std::chrono::steady_clock;
 using std::chrono::seconds;
+namespace fs = std::filesystem;
 
 constexpr size_t kMaxClients = 500;         // stays well under the default 1024 open files
 constexpr int kMaxPerAddress = 8;           // connections from one address
@@ -55,17 +69,27 @@ constexpr auto kHostTimeout = seconds(45);  // a waiting host pings every 15 s
 constexpr auto kPairTimeout = seconds(120); // nothing either way
 constexpr auto kListTimeout = seconds(10);
 constexpr size_t kNickBytes = 32;
+constexpr size_t kMaxReplay = 4 << 20;       // bytes of a replay sent to the ranking
+constexpr size_t kMaxTransfers = 32 << 20;   // replays on their way, in and out, all together
+constexpr auto kTransferTimeout = seconds(60);
+constexpr int kTop = 10;                     // scores kept per mode
+constexpr int kRankedModes[] = {1, 2, 3};    // locura, aventura, safari (custom levels differ per player)
 
 struct Client {
     sock::Link link;
     std::string address;
-    enum class State { Greeting, Hosting, Paired, Closing } state = State::Greeting;
+    enum class State { Greeting, Hosting, Paired, Uploading, Closing } state = State::Greeting;
     std::string room;  // hosting: its code
     std::string nick;
     int mode = 0, level = 0;
     Client* peer = nullptr;
     Clock::time_point since = Clock::now(), heard = Clock::now();
     bool hangs_up = false;  // close once its output has gone (LIST answers, errors, partner gone)
+    // A replay on its way, either way (uploading: `expect` bytes for `player`'s `points`).
+    bool transfer = false;
+    size_t expect = 0;
+    int player = 0, points = 0;
+    std::vector<uint8_t> upload;
 };
 
 std::list<Client> g_clients;
@@ -111,6 +135,149 @@ std::string clean_nick(const std::string& raw) {
 }
 
 int small_number(const std::string& s) { return std::clamp(std::atoi(s.c_str()), 0, 999); }
+
+// --- Ranking ---------------------------------------------------------------------------------
+// The folder holds index.tsv (a line per score, best first within each mode)
+// and <id>.pxr, each score's replay as the game wrote it.
+
+struct Score {
+    std::string id, nick, build;
+    int mode = 0, points = 0, level = 0, seconds = 0, players = 1;
+    int64_t date = 0;
+};
+std::vector<Score> g_scores;  // the best kTop of each mode, best first
+fs::path g_ranking_dir;
+bool g_ranking_ok = false;
+
+bool ranked_mode(int mode) { return std::find(std::begin(kRankedModes), std::end(kRankedModes), mode) != std::end(kRankedModes); }
+
+fs::path replay_path(const std::string& id) { return g_ranking_dir / (id + ".pxr"); }
+
+// Where `points` would land in `mode` (0 = first); kTop if it does not make it.
+// A tie goes after the scores already there.
+int place_for(int mode, int points) {
+    int place = 0;
+    for (const Score& sc : g_scores)
+        if (sc.mode == mode && sc.points >= points) ++place;
+    return std::min(place, kTop);
+}
+
+std::string clean_field(const std::string& raw) {
+    std::string out;
+    for (unsigned char c : raw)
+        if (c >= 0x20 && c != 0x7f) out.push_back(static_cast<char>(c));
+    return out.substr(0, 64);
+}
+
+bool save_index() {
+    const fs::path tmp = g_ranking_dir / "index.tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        for (const Score& sc : g_scores)
+            out << sc.id << '\t' << sc.mode << '\t' << sc.points << '\t' << sc.level << '\t' << sc.seconds << '\t'
+                << sc.players << '\t' << sc.date << '\t' << sc.build << '\t' << sc.nick << '\n';
+        if (!out) return false;
+    }
+    std::error_code ec;
+    fs::rename(tmp, g_ranking_dir / "index.tsv", ec);
+    return !ec;
+}
+
+void load_ranking(const fs::path& dir) {
+    g_ranking_dir = dir;
+    std::error_code ec;
+    fs::create_directories(dir, ec);
+    g_ranking_ok = fs::is_directory(dir, ec);
+    if (!g_ranking_ok) return;
+    std::ifstream in(dir / "index.tsv", std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+        const std::vector<std::string> f = fields(line);
+        if (f.size() < 9) continue;
+        Score sc;
+        sc.id = f[0];
+        sc.mode = std::atoi(f[1].c_str());
+        sc.points = std::atoi(f[2].c_str());
+        sc.level = std::atoi(f[3].c_str());
+        sc.seconds = std::atoi(f[4].c_str());
+        sc.players = std::atoi(f[5].c_str());
+        sc.date = std::atoll(f[6].c_str());
+        sc.build = f[7];
+        sc.nick = f[8];
+        if (ranked_mode(sc.mode) && fs::is_regular_file(replay_path(sc.id), ec) && place_for(sc.mode, sc.points) < kTop)
+            g_scores.push_back(std::move(sc));
+    }
+    std::stable_sort(g_scores.begin(), g_scores.end(),
+                     [](const Score& a, const Score& b) { return a.mode != b.mode ? a.mode < b.mode : a.points > b.points; });
+}
+
+std::string new_score_id() {
+    static constexpr char kLetters[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    std::error_code ec;
+    for (;;) {
+        std::string id;
+        for (int i = 0; i < 8; ++i) id += kLetters[g_rng() % (sizeof kLetters - 1)];
+        if (!fs::exists(replay_path(id), ec)) return id;
+    }
+}
+
+// The replay arrived: its header must say what the SCORE line said. Answers RANK <place> or NO.
+void finish_upload(Client& c) {
+    Reader r{c.upload};
+    const bool header_ok = r.num<uint32_t>() == 0x50525850 /* "PXRP" */ && r.num<uint16_t>() == 1;
+    const std::string build = r.str();
+    r.num<int64_t>();  // the client's date: the server's counts
+    const int mode = r.num<int32_t>(), level = r.num<int32_t>(), players = r.num<int32_t>();
+    const std::string names[2] = {r.str(), r.str()};
+    const int points[2] = {r.num<int32_t>(), r.num<int32_t>()};
+    const int secs = r.num<int32_t>();
+    c.hangs_up = true;
+    c.since = Clock::now();
+    if (!header_ok || !r.ok || mode != c.mode || points[c.player] != c.points) return c.link.send_line("ERROR replay");
+    const int place = place_for(mode, c.points);
+    if (place >= kTop) return c.link.send_line("NO");
+    Score sc;
+    sc.id = new_score_id();
+    sc.nick = clean_nick(names[c.player]);
+    sc.build = clean_field(build);
+    sc.mode = mode;
+    sc.points = c.points;
+    sc.level = std::clamp(level, 0, 999);
+    sc.seconds = std::max(0, secs);
+    sc.players = std::clamp(players, 1, 3);
+    sc.date = static_cast<int64_t>(std::time(nullptr));
+    {
+        std::ofstream out(replay_path(sc.id), std::ios::binary | std::ios::trunc);
+        out.write(reinterpret_cast<const char*>(c.upload.data()), static_cast<std::streamsize>(c.upload.size()));
+        if (!out) return c.link.send_line("ERROR disk");
+    }
+    // In at its place; the one pushed out of the top goes, with its replay.
+    auto at = g_scores.begin();
+    int seen = 0;
+    while (at != g_scores.end() && (at->mode < mode || (at->mode == mode && seen++ < place))) ++at;
+    g_scores.insert(at, sc);
+    int kept = 0;
+    std::error_code ec;
+    for (auto it = g_scores.begin(); it != g_scores.end();) {
+        if (it->mode == mode && ++kept > kTop) {
+            fs::remove(replay_path(it->id), ec);
+            it = g_scores.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    save_index();
+    c.link.send_line("RANK " + std::to_string(place + 1));
+    note("%s entra al ranking del modo %d en el puesto %d (%d puntos)", c.address.c_str(), mode, place + 1, c.points);
+}
+
+// Replays on their way right now, in and out.
+size_t transfers() {
+    size_t n = 0;
+    for (const Client& c : g_clients)
+        if (c.transfer) n += c.state == Client::State::Uploading ? c.expect : c.link.queued();
+    return n;
+}
 
 std::string new_code() {
     static constexpr char kLetters[] = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";  // nothing that looks alike
@@ -170,9 +337,59 @@ void greet(Client& c, const std::string& line) {
         host.link.send_line("PEER\t" + c.nick);
         c.link.send_line("PEER\t" + host.nick);
         note("%s entra en la sala %s", c.address.c_str(), code.c_str());
+    } else if (command == "PXSERVER 1 SCORE" && f.size() >= 5) {
+        const int player = std::atoi(f[1].c_str()), mode = std::atoi(f[2].c_str()), points = std::atoi(f[3].c_str());
+        const long long size = std::atoll(f[4].c_str());
+        if (!g_ranking_ok) return refuse(c, "ranking");
+        if ((player != 0 && player != 1) || !ranked_mode(mode) || points <= 0 || size <= 0 ||
+            size > static_cast<long long>(kMaxReplay))
+            return refuse(c, "score");
+        if (place_for(mode, points) >= kTop) {
+            c.link.send_line("NO");
+            c.hangs_up = true;
+            return;
+        }
+        if (transfers() + static_cast<size_t>(size) > kMaxTransfers) return refuse(c, "busy");
+        c.state = Client::State::Uploading;
+        c.transfer = true;
+        c.expect = static_cast<size_t>(size);
+        c.player = player, c.mode = mode, c.points = points;
+        c.since = Clock::now();
+        c.link.send_line("SEND");
+    } else if (command == "PXSERVER 1 RANKING" && f.size() >= 2) {
+        const int mode = std::atoi(f[1].c_str());
+        for (const Score& sc : g_scores)
+            if (sc.mode == mode)
+                c.link.send_line("SCORE\t" + sc.id + "\t" + sc.nick + "\t" + std::to_string(sc.points) + "\t" +
+                                 std::to_string(sc.level) + "\t" + std::to_string(sc.date) + "\t" +
+                                 std::to_string(sc.seconds) + "\t" + std::to_string(sc.players));
+        c.link.send_line("END");
+        c.hangs_up = true;
+    } else if (command == "PXSERVER 1 REPLAY" && f.size() >= 2) {
+        const auto it = std::find_if(g_scores.begin(), g_scores.end(), [&](const Score& sc) { return sc.id == f[1]; });
+        std::ifstream in(it == g_scores.end() ? fs::path() : replay_path(it->id), std::ios::binary);
+        std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (it == g_scores.end() || bytes.empty() || bytes.size() > kMaxReplay) return refuse(c, "replay");
+        if (transfers() + bytes.size() > kMaxTransfers) return refuse(c, "busy");
+        c.link.send_line("DATA\t" + std::to_string(bytes.size()));
+        c.link.send_raw(bytes);
+        c.transfer = true;
+        c.hangs_up = true;
     } else {
         c.state = Client::State::Closing;  // not a PiX Pang
     }
+}
+
+// An upload's bytes, as they come.
+void receive(Client& c) {
+    const std::vector<uint8_t> bytes = c.link.take_input();
+    c.upload.insert(c.upload.end(), bytes.begin(), bytes.begin() + std::min(bytes.size(), c.expect - c.upload.size()));
+    if (c.upload.size() < c.expect) return;
+    c.state = Client::State::Greeting;  // done receiving: it only waits for the answer now
+    finish_upload(c);
+    c.upload.clear();
+    c.upload.shrink_to_fit();
+    c.transfer = false;
 }
 
 // One turn for a connection that had something to say (or bytes to send).
@@ -200,11 +417,13 @@ void serve(Client& c, bool readable) {
         if (!c.link.has_pending_output()) c.state = Client::State::Closing;
         return;
     }
+    if (c.state == Client::State::Uploading) return receive(c);
     std::string line;
     while (c.state != Client::State::Closing && !c.hangs_up && c.link.next_line(line)) {
         c.heard = Clock::now();
         if (c.state == Client::State::Greeting) greet(c, line);
         else if (c.state == Client::State::Hosting && line != "PING") c.state = Client::State::Closing;
+        if (c.state == Client::State::Uploading) return receive(c);  // the bytes after the line are the replay's
         if (c.state == Client::State::Paired) {
             // Whatever came after the JOIN line already belongs to the game.
             if (std::vector<uint8_t> rest = c.link.take_input(); !rest.empty()) {
@@ -220,7 +439,8 @@ void serve(Client& c, bool readable) {
 void check_timeouts(Client& c, Clock::time_point now) {
     if (c.state == Client::State::Closing) return;
     bool late = false;
-    if (c.hangs_up) late = now - c.since > kListTimeout;
+    if (c.hangs_up) late = now - c.since > (c.transfer ? kTransferTimeout : kListTimeout);
+    else if (c.state == Client::State::Uploading) late = now - c.since > kTransferTimeout;
     else if (c.state == Client::State::Greeting) late = now - c.since > kGreetingTimeout;
     else if (c.state == Client::State::Hosting) late = now - c.heard > kHostTimeout;
     else if (c.state == Client::State::Paired) late = now - c.heard > kPairTimeout;
@@ -262,6 +482,7 @@ void sweep() {
 
 int main(int argc, char** argv) {
     const uint16_t port = argc > 1 ? static_cast<uint16_t>(std::atoi(argv[1])) : 7778;
+    const fs::path ranking_dir = argc > 2 ? fs::path(argv[2]) : fs::path("ranking");
 #if defined(_WIN32) && defined(_DEBUG)
     // Debug builds (testing): the heap checks itself every 128 allocations.
     _CrtSetDbgFlag(_CRTDBG_ALLOC_MEM_DF | _CRTDBG_CHECK_EVERY_128_DF);
@@ -277,6 +498,9 @@ int main(int argc, char** argv) {
         std::fprintf(stderr, "No se pudo escuchar en el puerto %u: %s\n", port, sock::last_error().c_str());
         return 1;
     }
+    load_ranking(ranking_dir);
+    if (g_ranking_ok) note("ranking en %s (%zu puntajes)", ranking_dir.string().c_str(), g_scores.size());
+    else note("sin ranking: no se pudo usar la carpeta %s", ranking_dir.string().c_str());
     note("pixpang-server escuchando en el puerto %u", port);
 
     std::vector<sock::Watch> watches;
@@ -345,6 +569,7 @@ int main(int argc, char** argv) {
     g_room_order.clear();
     g_clients.clear();
     g_per_address.clear();
+    g_scores.clear();
     sock::close(listener);
     return 0;
 }

@@ -41,8 +41,10 @@ struct Info {
 // A game starts (`info`: what is played and by whom). Until it ends, further
 // calls do nothing, so it can be called on every level.
 void game_started(const Info& info);
-// The game that started is over: asks whether to keep it.
-void game_ended(int points0, int points1, int level);
+// The game that started is over: asks whether to keep it. With a
+// `ranked_player` (0 or 1, -1 none) it also goes to the online ranking of
+// `server` (engine/ranking.hpp), for that player's points.
+void game_ended(int points0, int points1, int level, const std::string& server = {}, int ranked_player = -1);
 
 // The replays in rec/, newest first. Read at the start of the next frame;
 // what the game sees of them goes into the journal.
@@ -53,6 +55,8 @@ void remove(const std::string& file);
 // Watches the replay `file` of rec/ from the next frame on. When it ends the
 // run starts over with `back_arg` added to the command line.
 void watch(const std::string& file, const std::string& back_arg);
+// The same, for a replay's bytes (a ranking's).
+void watch_data(std::vector<uint8_t> bytes, const std::string& back_arg);
 
 // The words the engine shows, in the game's current language.
 enum class Text {

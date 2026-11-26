@@ -69,6 +69,7 @@ const std::string& player_name(int player);
 
 // Where the online status lines go on screen (their first line's y).
 void set_status_place(int y);
+int status_place();
 
 // Stops waiting or connecting.
 void cancel();

@@ -10,6 +10,8 @@ on:
     paths:
       - 'src/tools/server.cpp'
       - 'src/engine/socket.*'
+      - 'src/engine/bytes.hpp'
+      - 'src/engine/input.hpp'
       - 'tools/server_stress.py'
       - 'CMakeLists.txt'
       - '.github/workflows/server.yml'

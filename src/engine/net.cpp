@@ -739,6 +739,7 @@ const std::vector<Game>& games() { return g_games; }
 const std::string& player_name(int player) { return (g_replaying ? g_view.names : g.names)[player == 0 ? 0 : 1]; }
 
 void set_status_place(int y) { g_status_y = y; }
+int status_place() { return g_status_y; }
 
 void set_words(std::string (*words)(Text, const std::string&)) {
     g_words = words;
