@@ -68,6 +68,9 @@ enum class Text {
     Watching,    // the keys while watching
     Mismatch,    // the replay stopped matching this version of the game
     Unreadable,
+    Live,         // the keys while watching a game under way
+    LiveLoading,  // %s = percent
+    LiveEnded,    // the game being watched is over
 };
 void set_words(std::string (*text)(Text id));
 
@@ -88,6 +91,7 @@ struct Watch {
     int start = 0;  // the frame its game started
     Info info;
     std::string back_arg;
+    bool live = false;  // a game under way (net::spectate()): more of it keeps coming
 };
 // At the start of every frame: publishes the list when asked for, and returns
 // the replay to watch when there is one.
@@ -103,5 +107,7 @@ bool watching();
 void loading(int done, int total);
 // The replay stopped matching this build of the game (it ends there).
 void mismatch();
+// The game being watched live is over.
+void live_ended();
 
 }  // namespace fx::replay

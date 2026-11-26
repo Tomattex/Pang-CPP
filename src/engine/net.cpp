@@ -31,7 +31,8 @@ constexpr uint64_t kHandshakeMs = 15000;
 constexpr int kFrameMs = 16;             // the game's frame (set_fps(60))
 constexpr int kPings = 5;                // the first one does not count
 
-enum Msg : uint8_t { Hello = 1, Reject, Ping, Pong, Session, Progress, Input, Hash, Bye };
+enum Msg : uint8_t { Hello = 1, Reject, Ping, Pong, Session, Progress, Input, Hash, Bye,
+                     Feed, FeedStep, FeedEvent, FeedHash };  // to spectators: the journal, then each frame
 enum RejectReason : uint8_t { BadVersion = 1, BadData = 2 };
 // Why a session ends (Bye carries it so the other side can tell the player).
 enum class End : uint8_t { Quit = 0, Lost, Desync };
@@ -154,8 +155,13 @@ void replay_session(const std::vector<uint8_t>& data) {
     if (r.ok) g_view = std::move(v);
 }
 
+// Spectators (below): the host's broadcast of its session.
+void start_broadcast(const std::string& server, const std::string& nick, const std::string& nick2, const Listing& listing);
+void end_broadcast();
+
 void end_session(End why) {
     if (!g.active) return;
+    end_broadcast();
     if (g.link.open() && why != End::Lost) {
         g.link.send(Bye, {static_cast<uint8_t>(why)});
         for (int i = 0; i < 20 && g.link.has_pending_output() && g.link.pump(); ++i) SDL_Delay(5);
@@ -247,7 +253,7 @@ std::optional<End> service(sock::Link& link) {
 // --- Getting a session going -----------------------------------------------------------------
 
 struct Setup {
-    enum class Role { None, Host, Guest } role = Role::None;
+    enum class Role { None, Host, Guest, Spectator } role = Role::None;
     enum class Step { Off, Waiting, Connecting, RelayGreeting, Handshake, Failed } step = Step::Off;
     std::string error;  // what Failed shows
 
@@ -264,9 +270,10 @@ struct Setup {
     uint64_t next_server_ping = 0;
     std::string peer_nick;  // the other player's
 
-    // Guest: where to.
+    // Guest (or spectator): where to.
     std::string address;  // what the screen calls it while connecting
     std::string target_host, room_code;
+    std::string back_arg;  // spectator: once it is over
     uint16_t target_port = kDefaultPort;
     uint64_t connect_started = 0, retry_at = 0;
 
@@ -359,6 +366,7 @@ void start_session() {
     g.names[0] = clean_nick(s->listing.nick);
     g.names[1] = s->peer_nick;
     journal_session();
+    start_broadcast(s->server, g.names[0], g.names[1], s->listing);
     s = std::make_unique<Setup>();
 }
 
@@ -474,7 +482,10 @@ void guest_step() {
             s->retry_at = now_ms() + 500;
             return;
         }
-        if (!s->room_code.empty()) {
+        if (s->role == Setup::Role::Spectator) {
+            s->link.send_line("PXSERVER 1 WATCH\t" + s->room_code + "\t" + clean_nick(g_me.nick));
+            s->step = Setup::Step::RelayGreeting;
+        } else if (!s->room_code.empty()) {
             s->link.send_line("PXSERVER 1 JOIN\t" + s->room_code + "\t" + clean_nick(g_me.nick));
             s->step = Setup::Step::RelayGreeting;
         } else {
@@ -498,8 +509,20 @@ void guest_step() {
     while (s->link.next_message(type, payload)) {
         if (type == Reject) return fail(!payload.empty() && payload[0] == BadData ? Text::ErrorData : Text::ErrorVersion);
         if (type == Ping) s->link.send(Pong, payload);
-        if (type == Session) {
+        if (type == Session && s->role == Setup::Role::Guest) {
             if (!read_session(payload)) return fail(Text::ErrorLost);
+            return;
+        }
+        if (type == Feed && s->role == Setup::Role::Spectator) {
+            Reader r{payload};
+            if (r.str() != PIXPANG_BUILD_ID) return fail(Text::ErrorVersion);  // its journal would not match here
+            Catchup c;
+            c.start = static_cast<int>(r.num<uint32_t>());
+            if (!journal::read(r, c.journal)) return fail(Text::ErrorLost);
+            c.spectating = true;
+            c.back_arg = s->back_arg;
+            log_line("spectator: watching from frame %d", c.start);
+            s->catchup = std::move(c);
             return;
         }
     }
@@ -563,8 +586,10 @@ using journal::kEventGames;
 std::vector<uint8_t> encode_games(ListStatus status, const std::vector<Game>& games) {
     Writer w;
     w.num(static_cast<uint8_t>(status)).num(static_cast<uint32_t>(games.size()));
-    for (const Game& game : games)
+    for (const Game& game : games) {
         w.str(game.code).str(game.nick).num(static_cast<int32_t>(game.mode)).num(static_cast<int32_t>(game.level));
+        w.num(static_cast<uint8_t>(game.playing)).str(game.nick2);
+    }
     return w.v;
 }
 
@@ -578,6 +603,8 @@ void decode_games(const std::vector<uint8_t>& data) {
         game.nick = r.str();
         game.mode = r.num<int32_t>();
         game.level = r.num<int32_t>();
+        game.playing = r.num<uint8_t>() != 0;
+        game.nick2 = r.str();
         games.push_back(std::move(game));
     }
     if (!r.ok) return;
@@ -631,19 +658,129 @@ void list_step() {
             publish_games(ListStatus::Ready, std::move(games));
             return;
         }
-        if (line.starts_with("GAME\t")) {
+        const bool playing = line.starts_with("PLAYING\t");
+        if (line.starts_with("GAME\t") || playing) {
             std::vector<std::string> f;
-            for (size_t pos = 5;;) {
+            for (size_t pos = line.find('\t') + 1;;) {
                 const size_t tab = line.find('\t', pos);
                 f.push_back(line.substr(pos, tab == std::string::npos ? std::string::npos : tab - pos));
                 if (tab == std::string::npos) break;
                 pos = tab + 1;
             }
-            if (f.size() >= 4 && q.games.size() < 200)
-                q.games.push_back({f[0], clean_nick(f[1]), std::atoi(f[2].c_str()), std::atoi(f[3].c_str())});
+            if (playing && f.size() >= 5 && q.games.size() < 200)
+                q.games.push_back({f[0], clean_nick(f[1]), std::atoi(f[3].c_str()), std::atoi(f[4].c_str()), true,
+                                   clean_nick(f[2])});
+            else if (!playing && f.size() >= 4 && q.games.size() < 200)
+                q.games.push_back({f[0], clean_nick(f[1]), std::atoi(f[2].c_str()), std::atoi(f[3].c_str()), false, {}});
         }
     }
     if (!alive) give_up();
+}
+
+// --- Spectators --------------------------------------------------------------------------------
+// The host of a session with a game server lists it there, and opens a feed
+// for each spectator: its journal so far, then every frame as it is played.
+
+constexpr size_t kMaxFeedQueue = 8 << 20;  // a spectator this far behind is dropped
+constexpr size_t kMaxViewers = 6;          // as the server
+
+struct Viewer {
+    sock::Link link;
+    std::string id;
+    bool connected = false, gone = false;
+    size_t events = 0, hashes = 0;  // of the journal, sent
+};
+struct Broadcast {
+    std::string server, live_line;
+    sock::Link control;
+    bool connected = false;
+    uint64_t next_ping = 0;
+    std::vector<std::unique_ptr<Viewer>> viewers;
+};
+std::unique_ptr<Broadcast> g_broadcast;
+sock::Link g_feed;      // spectator: the host's feed
+int g_feed_frames = 0;  // frames it brought so far
+
+sock::Link connect_server(const std::string& server) {
+    std::string name;
+    uint16_t port = kDefaultServerPort;
+    split_address(trim(server), name, port, kDefaultServerPort);
+    return sock::Link(sock::connect_tcp(name, port));
+}
+
+void start_broadcast(const std::string& server, const std::string& nick, const std::string& nick2, const Listing& listing) {
+    if (trim(server).empty()) return;
+    g_broadcast = std::make_unique<Broadcast>();
+    g_broadcast->server = server;
+    g_broadcast->live_line = "PXSERVER 1 LIVE\t" + nick + "\t" + nick2 + "\t" + std::to_string(listing.mode) + "\t" +
+                             std::to_string(listing.level);
+    g_broadcast->control = connect_server(server);
+}
+
+void end_broadcast() {
+    if (!g_broadcast) return;
+    for (const auto& v : g_broadcast->viewers) {
+        if (!v->connected) continue;
+        v->link.send(Bye, {static_cast<uint8_t>(End::Quit)});
+        v->link.flush();
+    }
+    g_broadcast.reset();
+}
+
+// The host, once per frame of a session: new spectators, and the old ones' connections.
+void broadcast_step() {
+    if (!g_broadcast) return;
+    Broadcast& b = *g_broadcast;
+    if (b.control.handle() != sock::kInvalid) {
+        if (!b.connected) {
+            const int st = sock::connect_state(b.control.handle());
+            if (st < 0) {
+                b.control.reset();
+            } else if (st > 0) {
+                b.connected = true;
+                b.control.send_line(b.live_line);
+                b.next_ping = now_ms() + kServerPingMs;
+            }
+        }
+        if (b.connected) {
+            if (now_ms() >= b.next_ping) {
+                b.control.send_line("PING");
+                b.next_ping = now_ms() + kServerPingMs;
+            }
+            const bool alive = b.control.pump();
+            std::string line;
+            while (b.control.next_line(line)) {
+                if (!line.starts_with("VIEWER\t") || b.viewers.size() >= kMaxViewers) continue;
+                auto v = std::make_unique<Viewer>();
+                const size_t tab = line.find('\t', 7);
+                v->id = line.substr(7, tab == std::string::npos ? std::string::npos : tab - 7);
+                v->link = connect_server(b.server);
+                if (v->link.handle() != sock::kInvalid) b.viewers.push_back(std::move(v));
+            }
+            if (!alive) b.control.reset();  // no new spectators; the ones watching go on
+        }
+    }
+    for (const auto& v : b.viewers) {
+        if (!v->connected) {
+            const int st = sock::connect_state(v->link.handle());
+            if (st < 0) v->gone = true;
+            if (st <= 0) continue;
+            // Its journal up to now: the frame about to run is the first it gets on its own.
+            v->connected = true;
+            v->link.send_line("PXSERVER 1 FEED\t" + v->id);
+            const journal::Snapshot snap = journal::snapshot();
+            Writer w;
+            w.str(PIXPANG_BUILD_ID).num(static_cast<uint32_t>(journal::frames()));
+            journal::write(w, snap);
+            v->link.send(Feed, w.v);
+            v->events = snap.events.size();
+            v->hashes = snap.hashes.size();
+            log_line("host: spectator %s, %zu bytes", v->id.c_str(), w.v.size());
+        }
+        if (!v->link.pump() || v->link.queued() > kMaxFeedQueue) v->gone = true;
+        v->link.take_input();  // the server's PEER line: nothing else comes from a spectator
+    }
+    std::erase_if(b.viewers, [](const std::unique_ptr<Viewer>& v) { return v->gone; });
 }
 
 // The list, as a run starts: none, and nothing on its way.
@@ -699,6 +836,24 @@ void join(const std::string& target, const std::string& server, const Me& me, co
     s->connect_started = now_ms();
     s->link = sock::Link(sock::connect_tcp(s->target_host, s->target_port));
     log_line("guest: connecting to %s%s", s->address.c_str(), s->room_code.empty() ? "" : (" room " + s->room_code).c_str());
+}
+
+void spectate(const std::string& code, const std::string& server, const Me& me, const std::string& label,
+              const std::string& back_arg) {
+    if (g_replaying || g.active) return;
+    if (!sock::startup()) return;
+    s = std::make_unique<Setup>();
+    s->role = Setup::Role::Spectator;
+    g_me = me;
+    if (trim(server).empty()) return fail(Text::ErrorNoServer);
+    s->room_code = trim(code);
+    s->back_arg = back_arg;
+    split_address(trim(server), s->target_host, s->target_port, kDefaultServerPort);
+    s->address = label.empty() ? s->room_code : label;
+    s->step = Setup::Step::Connecting;
+    s->connect_started = now_ms();
+    s->link = sock::Link(sock::connect_tcp(s->target_host, s->target_port));
+    log_line("spectator: watching %s", s->room_code.c_str());
 }
 
 void cancel() {
@@ -786,7 +941,7 @@ std::optional<Catchup> poll() {
     // --net host keeps waiting for players, one session after another.
     if (s->step == Setup::Step::Off && (g_arg_net == "host" || g_arg_net.starts_with("host:"))) start_from_args();
     if (s->role == Setup::Role::Host) host_step();
-    if (s->role == Setup::Role::Guest) guest_step();
+    if (s->role == Setup::Role::Guest || s->role == Setup::Role::Spectator) guest_step();
     if (s->link.open()) {
         s->link.flush();  // what the steps queued (a pong waiting would add to the ping)
         // A large session keeps arriving for a while: only silence counts.
@@ -805,6 +960,10 @@ std::optional<Catchup> poll() {
         g_catch_up_started = now_ms();
         Catchup c = std::move(*s->catchup);
         s->catchup.reset();
+        if (c.spectating) {
+            g_feed = std::move(s->link);
+            g_feed_frames = c.journal.frames();
+        }
         return c;
     }
     return std::nullopt;
@@ -888,6 +1047,7 @@ void begin_replay() {
 }
 
 void end_replay() {
+    g_feed.reset();
     g_replaying = false;
     g_view = View{};
     g_joined = false;  // the new run is this machine's own, with its own options
@@ -895,6 +1055,76 @@ void end_replay() {
 }
 
 const char* build_id() { return PIXPANG_BUILD_ID; }
+
+bool spectate_more(journal::Snapshot& j, int& added) {
+    added = 0;
+    if (g_feed.handle() == sock::kInvalid) return false;
+    const bool alive = g_feed.pump();
+    uint8_t type = 0;
+    std::vector<uint8_t> payload;
+    bool over = false;
+    while (!over && g_feed.next_message(type, payload)) {
+        Reader r{payload};
+        if (type == FeedStep) {
+            const int frame = static_cast<int>(r.num<uint32_t>());
+            journal::Step step;
+            step.first = r.frame();
+            step.second = r.frame();
+            step.elapsed = r.num<uint16_t>();
+            if (!r.ok || frame != g_feed_frames) {
+                over = true;  // not the next frame: it cannot go on
+                break;
+            }
+            if (!j.runs.empty() && j.runs.back().step == step) ++j.runs.back().count;
+            else j.runs.push_back({step, 1});
+            ++g_feed_frames;
+            ++added;
+        } else if (type == FeedEvent) {
+            journal::Event e;
+            e.frame = static_cast<int>(r.num<uint32_t>());
+            e.kind = r.num<uint8_t>();
+            e.data = r.bytes();
+            if (r.ok) j.events.push_back(std::move(e));
+        } else if (type == FeedHash) {
+            const uint32_t i = r.num<uint32_t>();
+            const uint64_t h = r.num<uint64_t>();
+            if (r.ok && i == j.hashes.size()) j.hashes.push_back(h);
+        } else if (type == Bye) {
+            over = true;
+        }
+    }
+    if (over || !alive) {
+        g_feed.reset();
+        return false;
+    }
+    return true;
+}
+
+void fed() {
+    if (!g_broadcast || g_broadcast->viewers.empty() || journal::runs().empty()) return;
+    const journal::Step& step = journal::runs().back().step;
+    const uint32_t frame = static_cast<uint32_t>(journal::frames() - 1);
+    const std::vector<journal::Event>& events = journal::events();
+    const std::vector<uint64_t>& hashes = journal::hashes();
+    for (const auto& v : g_broadcast->viewers) {
+        if (!v->connected || v->gone) continue;
+        for (; v->events < events.size(); ++v->events) {
+            const journal::Event& e = events[v->events];
+            Writer w;
+            w.num(static_cast<uint32_t>(e.frame)).num(e.kind).bytes(e.data);
+            v->link.send(FeedEvent, w.v);
+        }
+        Writer w;
+        w.num(frame).frame(step.first).frame(step.second).num(step.elapsed);
+        v->link.send(FeedStep, w.v);
+        for (; v->hashes < hashes.size(); ++v->hashes) {
+            Writer h;
+            h.num(static_cast<uint32_t>(v->hashes)).num(hashes[v->hashes]);
+            v->link.send(FeedHash, h.v);
+        }
+        if (!v->link.flush()) v->gone = true;
+    }
+}
 
 bool active() { return g_replaying ? g_view.active : g.active; }
 bool is_host() { return g_replaying ? g_view.host : g.host; }
@@ -912,6 +1142,7 @@ std::optional<bool> own_fullscreen() {
 bool exchange(int frame, const InputFrame& local, InputFrame& first, InputFrame& second, bool& quit) {
     quit = false;
     if (!g.active) return false;
+    if (g.host) broadcast_step();
     const int ahead = frame + g.delay;
     g.mine[ahead] = local;
     Writer w;
@@ -972,6 +1203,7 @@ void report_hash(int frame, uint64_t hash) {
 
 void shutdown() {
     end_session(End::Quit);
+    g_feed.reset();
     s = std::make_unique<Setup>();
     g_list.reset();
     if (g_log) std::fclose(g_log);

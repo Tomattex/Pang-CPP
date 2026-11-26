@@ -4,6 +4,10 @@
 // else's address. Once two players are paired the server just passes bytes
 // between them without looking at them.
 //
+// Games under way can be watched: the host of a session keeps a connection
+// here that lists it, and for every spectator it opens another one, a feed,
+// which the server pairs with the spectator like two players.
+//
 // It also keeps the online ranking: the best scores of each mode, each with
 // the replay of its game (engine/replay.hpp), in a folder of its own.
 //
@@ -12,15 +16,23 @@
 // Protocol: one text line from the client ('\t' between fields), then:
 //   PXSERVER 1 HOST <nick> <mode> <level>   ROOM <code>, then PEER <guest's nick> when someone joins;
 //                                           the host sends PING lines while it waits
-//   PXSERVER 1 LIST                         GAME <code> <nick> <mode> <level> per open room, END
+//   PXSERVER 1 LIST                         GAME <code> <nick> <mode> <level> per open room,
+//                                           PLAYING <code> <nick> <nick 2> <mode> <level> per game
+//                                           that can be watched, END
 //   PXSERVER 1 JOIN <code> <nick>           PEER <host's nick>  (or ERROR room)
+//   PXSERVER 1 LIVE <nick> <nick 2> <mode> <level>
+//                                           (a session's host) ROOM <code>, then VIEWER <id> <nick>
+//                                           for every spectator; PING lines keep it listed
+//   PXSERVER 1 WATCH <code> <nick>          PEER <host's nick> once the host's feed arrives (or ERROR room)
+//   PXSERVER 1 FEED <id>                    (the host, for spectator <id>) PEER <spectator's nick>
 //   PXSERVER 1 SCORE <player> <mode> <points> <bytes>
 //                                           SEND if it makes the ranking (else NO); then the client
 //                                           sends the replay's bytes and gets RANK <place> (or NO)
 //   PXSERVER 1 RANKING <mode>               SCORE <id> <nick> <points> <level> <date> <seconds> <players>
 //                                           per score, best first, END
 //   PXSERVER 1 REPLAY <id>                  DATA <bytes> and the replay's bytes (or ERROR replay)
-// After PEER the connection carries the game's own messages, untouched.
+// After PEER the connection carries the game's own messages, untouched (a
+// feed's go to its spectator).
 //
 // Built to run unattended for months: every connection has a timeout in every
 // state, memory per connection is bounded (a side that sends faster than the
@@ -59,7 +71,7 @@ using std::chrono::seconds;
 namespace fs = std::filesystem;
 
 constexpr size_t kMaxClients = 500;         // stays well under the default 1024 open files
-constexpr int kMaxPerAddress = 8;           // connections from one address
+constexpr int kMaxPerAddress = 16;          // connections from one address (a host: game, list, feeds)
 constexpr int kMaxRoomsPerAddress = 3;
 constexpr size_t kMaxLine = 512;            // before the game's messages start
 constexpr size_t kReadChunk = 64 * 1024;    // per connection and turn
@@ -68,6 +80,8 @@ constexpr auto kGreetingTimeout = seconds(10);
 constexpr auto kHostTimeout = seconds(45);  // a waiting host pings every 15 s
 constexpr auto kPairTimeout = seconds(120); // nothing either way
 constexpr auto kListTimeout = seconds(10);
+constexpr auto kFeedTimeout = seconds(15);  // a spectator waiting for the host's feed
+constexpr int kMaxViewers = 6;              // spectators of one game
 constexpr size_t kNickBytes = 32;
 constexpr size_t kMaxReplay = 4 << 20;       // bytes of a replay sent to the ranking
 constexpr size_t kMaxTransfers = 32 << 20;   // replays on their way, in and out, all together
@@ -78,10 +92,13 @@ constexpr int kRankedModes[] = {1, 2, 3};    // locura, aventura, safari (custom
 struct Client {
     sock::Link link;
     std::string address;
-    enum class State { Greeting, Hosting, Paired, Uploading, Closing } state = State::Greeting;
-    std::string room;  // hosting: its code
-    std::string nick;
+    // Live: a session's host, listed for spectators. Watching: a spectator
+    // waiting for the host's feed.
+    enum class State { Greeting, Hosting, Paired, Uploading, Live, Watching, Closing } state = State::Greeting;
+    std::string room;  // hosting or live: its code; watching: the viewer id
+    std::string nick, nick2;
     int mode = 0, level = 0;
+    std::string watches;  // a spectator (waiting or paired with its feed): the game's code
     Client* peer = nullptr;
     Clock::time_point since = Clock::now(), heard = Clock::now();
     bool hangs_up = false;  // close once its output has gone (LIST answers, errors, partner gone)
@@ -95,6 +112,9 @@ struct Client {
 std::list<Client> g_clients;
 std::map<std::string, Client*> g_rooms;  // code -> the host waiting in it
 std::vector<std::string> g_room_order;   // codes, oldest first (the list's order)
+std::map<std::string, Client*> g_lives;    // code -> a session's host, for spectators
+std::vector<std::string> g_live_order;
+std::map<std::string, Client*> g_viewers;  // viewer id -> the spectator waiting for its feed
 std::map<std::string, int> g_per_address;
 std::mt19937 g_rng(std::random_device{}());
 volatile std::sig_atomic_t g_stop = 0;  // SIGINT / SIGTERM: close everything and exit
@@ -284,13 +304,14 @@ std::string new_code() {
     for (;;) {
         std::string code;
         for (int i = 0; i < 4; ++i) code += kLetters[g_rng() % (sizeof kLetters - 1)];
-        if (!g_rooms.contains(code)) return code;
+        if (!g_rooms.contains(code) && !g_lives.contains(code) && !g_viewers.contains(code)) return code;
     }
 }
 
-int rooms_of(const std::string& address) {
+int rooms_of(const std::string& address) {  // open rooms and games under way
     int n = 0;
     for (const auto& [code, host] : g_rooms) n += host->address == address;
+    for (const auto& [code, host] : g_lives) n += host->address == address;
     return n;
 }
 
@@ -307,6 +328,11 @@ void greet(Client& c, const std::string& line) {
             const Client& host = *g_rooms.at(code);
             c.link.send_line("GAME\t" + code + "\t" + host.nick + "\t" + std::to_string(host.mode) + "\t" +
                              std::to_string(host.level));
+        }
+        for (const std::string& code : g_live_order) {
+            const Client& host = *g_lives.at(code);
+            c.link.send_line("PLAYING\t" + code + "\t" + host.nick + "\t" + host.nick2 + "\t" + std::to_string(host.mode) +
+                             "\t" + std::to_string(host.level));
         }
         c.link.send_line("END");
         c.hangs_up = true;
@@ -337,6 +363,47 @@ void greet(Client& c, const std::string& line) {
         host.link.send_line("PEER\t" + c.nick);
         c.link.send_line("PEER\t" + host.nick);
         note("%s entra en la sala %s", c.address.c_str(), code.c_str());
+    } else if (command == "PXSERVER 1 LIVE" && f.size() >= 5) {
+        if (rooms_of(c.address) >= kMaxRoomsPerAddress) return refuse(c, "too many rooms");
+        c.nick = clean_nick(f[1]);
+        c.nick2 = clean_nick(f[2]);
+        c.mode = small_number(f[3]);
+        c.level = small_number(f[4]);
+        c.room = new_code();
+        c.state = Client::State::Live;
+        g_lives[c.room] = &c;
+        g_live_order.push_back(c.room);
+        c.link.send_line("ROOM " + c.room);
+        note("%s transmite la partida %s", c.address.c_str(), c.room.c_str());
+    } else if (command == "PXSERVER 1 WATCH" && f.size() >= 3) {
+        std::string code = f[1];
+        for (char& ch : code) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        const auto it = g_lives.find(code);
+        if (it == g_lives.end()) return refuse(c, "room");
+        Client& host = *it->second;
+        int viewers = 0;
+        for (const Client& other : g_clients) viewers += other.watches == code;
+        if (viewers >= kMaxViewers) return refuse(c, "full");
+        c.nick = clean_nick(f[2]);
+        c.watches = code;
+        c.room = new_code() + new_code();
+        c.state = Client::State::Watching;
+        c.since = Clock::now();
+        g_viewers[c.room] = &c;
+        host.link.send_line("VIEWER\t" + c.room + "\t" + c.nick);
+        note("%s mira la partida %s", c.address.c_str(), code.c_str());
+    } else if (command == "PXSERVER 1 FEED" && f.size() >= 2) {
+        const auto it = g_viewers.find(f[1]);
+        if (it == g_viewers.end()) return refuse(c, "viewer");
+        Client& viewer = *it->second;
+        g_viewers.erase(it);
+        viewer.room.clear();
+        c.peer = &viewer, viewer.peer = &c;
+        c.state = viewer.state = Client::State::Paired;
+        c.heard = viewer.heard = Clock::now();
+        c.link.send_line("PEER\t" + viewer.nick);
+        const auto live = g_lives.find(viewer.watches);
+        viewer.link.send_line("PEER\t" + (live != g_lives.end() ? live->second->nick : std::string("?")));
     } else if (command == "PXSERVER 1 SCORE" && f.size() >= 5) {
         const int player = std::atoi(f[1].c_str()), mode = std::atoi(f[2].c_str()), points = std::atoi(f[3].c_str());
         const long long size = std::atoll(f[4].c_str());
@@ -422,10 +489,12 @@ void serve(Client& c, bool readable) {
     while (c.state != Client::State::Closing && !c.hangs_up && c.link.next_line(line)) {
         c.heard = Clock::now();
         if (c.state == Client::State::Greeting) greet(c, line);
-        else if (c.state == Client::State::Hosting && line != "PING") c.state = Client::State::Closing;
+        else if ((c.state == Client::State::Hosting || c.state == Client::State::Live) && line != "PING")
+            c.state = Client::State::Closing;
+        else if (c.state == Client::State::Watching) c.state = Client::State::Closing;
         if (c.state == Client::State::Uploading) return receive(c);  // the bytes after the line are the replay's
-        if (c.state == Client::State::Paired) {
-            // Whatever came after the JOIN line already belongs to the game.
+        if (c.state == Client::State::Paired && c.peer) {
+            // Whatever came after the JOIN (or FEED) line already belongs to the game.
             if (std::vector<uint8_t> rest = c.link.take_input(); !rest.empty()) {
                 c.peer->link.send_raw(rest);
                 c.peer->link.flush();
@@ -442,7 +511,8 @@ void check_timeouts(Client& c, Clock::time_point now) {
     if (c.hangs_up) late = now - c.since > (c.transfer ? kTransferTimeout : kListTimeout);
     else if (c.state == Client::State::Uploading) late = now - c.since > kTransferTimeout;
     else if (c.state == Client::State::Greeting) late = now - c.since > kGreetingTimeout;
-    else if (c.state == Client::State::Hosting) late = now - c.heard > kHostTimeout;
+    else if (c.state == Client::State::Hosting || c.state == Client::State::Live) late = now - c.heard > kHostTimeout;
+    else if (c.state == Client::State::Watching) late = now - c.since > kFeedTimeout;
     else if (c.state == Client::State::Paired) late = now - c.heard > kPairTimeout;
     if (late) c.state = Client::State::Closing;
 }
@@ -460,6 +530,22 @@ void sweep() {
             std::erase(g_room_order, c.room);
             note("sala %s cerrada", c.room.c_str());
         }
+        if (const auto live = g_lives.find(c.room); live != g_lives.end() && live->second == &c) {
+            g_lives.erase(live);
+            std::erase(g_live_order, c.room);
+            // Spectators still waiting for this host's feed will not get one.
+            for (auto v = g_viewers.begin(); v != g_viewers.end();) {
+                if (v->second->watches == c.room) {
+                    refuse(*v->second, "room");
+                    v->second->since = Clock::now();
+                    v = g_viewers.erase(v);
+                } else {
+                    ++v;
+                }
+            }
+            note("transmisión %s terminada", c.room.c_str());
+        }
+        if (const auto viewer = g_viewers.find(c.room); viewer != g_viewers.end() && viewer->second == &c) g_viewers.erase(viewer);
         if (c.peer) {
             // The one left behind still gets what was on its way (the other's
             // goodbye) before its connection closes too.
@@ -567,6 +653,9 @@ int main(int argc, char** argv) {
     note("cerrando (%zu conexiones abiertas)", g_clients.size());
     g_rooms.clear();
     g_room_order.clear();
+    g_lives.clear();
+    g_live_order.clear();
+    g_viewers.clear();
     g_clients.clear();
     g_per_address.clear();
     g_scores.clear();

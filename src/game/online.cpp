@@ -22,10 +22,10 @@ namespace {
 
 enum class W {
     Waiting, BackKey, Nick, Games, Searching, NoGames, ServerDown, JoinIp, ChooseKeys,
-    TabReplays, NoReplays, ReplayKeys, DeleteAgain, TabRanking, LoadingRanking, NoScores, Count
+    TabReplays, NoReplays, ReplayKeys, DeleteAgain, TabRanking, LoadingRanking, NoScores, Watch, Count
 };
 constexpr int kNetWords = static_cast<int>(fx::net::Text::Desync) + 1;
-constexpr int kReplayWords = static_cast<int>(fx::replay::Text::Unreadable) + 1;
+constexpr int kReplayWords = static_cast<int>(fx::replay::Text::LiveEnded) + 1;
 constexpr int kRankingWords = static_cast<int>(fx::ranking::Text::DownloadFailed) + 1;
 constexpr int kMenuWords = static_cast<int>(W::Count);
 
@@ -54,11 +54,12 @@ const Language kLanguages[] = {
       "Cargando la repetición... %s",
       "Repetición  -  Esc: salir  -  Derecha: más rápido",
       "La repetición dejó de coincidir con esta versión del juego",
-      "No se pudo abrir la repetición"},
+      "No se pudo abrir la repetición",
+      "En vivo  -  Esc: salir", "Entrando a mirar la partida... %s", "La partida que mirabas terminó"},
      {"Esperando al jugador 2...", "Esc - Volver", "Apodo: ", "Partidas", "Buscando partidas...",
       "No hay partidas abiertas", "No se pudo conectar con el servidor de partidas", "Unirse por IP: ",
       "Intro - Elegir     Esc - Volver",
-      "Repeticiones", "No hay repeticiones guardadas", "Intro - Ver    Supr - Borrar    Esc - Volver", "Supr otra vez para borrarla", "Ranking", "Cargando el ranking...", "Todavía no hay puntajes"},
+      "Repeticiones", "No hay repeticiones guardadas", "Intro - Ver    Supr - Borrar    Esc - Volver", "Supr otra vez para borrarla", "Ranking", "Cargando el ranking...", "Todavía no hay puntajes", "mirar"},
      {"¡Entraste al ranking online! Puesto %s", "Descargando la repetición...", "No se pudo descargar la repetición"}},
     {"english",
      {"Your IP: %s", "Listed as %s (code %s)", "Connecting to the game server...", "Player 2 is connecting...",
@@ -74,10 +75,11 @@ const Language kLanguages[] = {
       "Loading the replay... %s",
       "Replay  -  Esc: leave  -  Right: faster",
       "The replay stopped matching this version of the game",
-      "Could not open the replay"},
+      "Could not open the replay",
+      "Live  -  Esc: leave", "Joining to watch the game... %s", "The game you were watching is over"},
      {"Waiting for player 2...", "Esc - Back", "Nickname: ", "Games", "Looking for games...", "No open games",
       "Could not reach the game server", "Join by IP: ", "Enter - Choose     Esc - Back",
-      "Replays", "No replays saved", "Enter - Watch    Del - Delete    Esc - Back", "Del again to delete it", "Ranking", "Loading the ranking...", "No scores yet"},
+      "Replays", "No replays saved", "Enter - Watch    Del - Delete    Esc - Back", "Del again to delete it", "Ranking", "Loading the ranking...", "No scores yet", "watch"},
      {"You made the online ranking! Place %s", "Downloading the replay...", "Could not download the replay"}},
     {"catala",
      {"La teva IP: %s", "A la llista com a %s (codi %s)", "Connectant amb el servidor de partides...",
@@ -94,11 +96,12 @@ const Language kLanguages[] = {
       "Carregant la repetició... %s",
       "Repetició  -  Esc: sortir  -  Dreta: més ràpid",
       "La repetició ha deixat de coincidir amb aquesta versió del joc",
-      "No s'ha pogut obrir la repetició"},
+      "No s'ha pogut obrir la repetició",
+      "En directe  -  Esc: sortir", "Entrant a mirar la partida... %s", "La partida que miraves s'ha acabat"},
      {"Esperant el jugador 2...", "Esc - Tornar", "Àlies: ", "Partides", "Buscant partides...",
       "No hi ha partides obertes", "No s'ha pogut connectar amb el servidor de partides", "Unir-se per IP: ",
       "Intro - Triar     Esc - Tornar",
-      "Repeticions", "No hi ha repeticions desades", "Intro - Veure    Supr - Esborrar    Esc - Tornar", "Supr un altre cop per esborrar-la", "Rànquing", "Carregant el rànquing...", "Encara no hi ha puntuacions"},
+      "Repeticions", "No hi ha repeticions desades", "Intro - Veure    Supr - Esborrar    Esc - Tornar", "Supr un altre cop per esborrar-la", "Rànquing", "Carregant el rànquing...", "Encara no hi ha puntuacions", "mirar"},
      {"Has entrat al rànquing en línia! Lloc %s", "Baixant la repetició...", "No s'ha pogut baixar la repetició"}},
     {"galego",
      {"A túa IP: %s", "Na lista como %s (código %s)", "Conectando co servidor de partidas...",
@@ -115,11 +118,12 @@ const Language kLanguages[] = {
       "Cargando a repetición... %s",
       "Repetición  -  Esc: saír  -  Dereita: máis rápido",
       "A repetición deixou de coincidir con esta versión do xogo",
-      "Non se puido abrir a repetición"},
+      "Non se puido abrir a repetición",
+      "En directo  -  Esc: saír", "Entrando a mirar a partida... %s", "A partida que mirabas rematou"},
      {"Agardando polo xogador 2...", "Esc - Volver", "Alcume: ", "Partidas", "Buscando partidas...",
       "Non hai partidas abertas", "Non se puido conectar co servidor de partidas", "Unirse por IP: ",
       "Intro - Escoller     Esc - Volver",
-      "Repeticións", "Non hai repeticións gardadas", "Intro - Ver    Supr - Borrar    Esc - Volver", "Supr outra vez para borrala", "Ranking", "Cargando o ranking...", "Aínda non hai puntuacións"},
+      "Repeticións", "Non hai repeticións gardadas", "Intro - Ver    Supr - Borrar    Esc - Volver", "Supr outra vez para borrala", "Ranking", "Cargando o ranking...", "Aínda non hai puntuacións", "mirar"},
      {"Entraches no ranking en liña! Posto %s", "Descargando a repetición...", "Non se puido descargar a repetición"}},
     {"portuguese",
      {"O seu IP: %s", "Na lista como %s (código %s)", "Conectando com o servidor de partidas...",
@@ -136,11 +140,12 @@ const Language kLanguages[] = {
       "Carregando a repetição... %s",
       "Repetição  -  Esc: sair  -  Direita: mais rápido",
       "A repetição deixou de coincidir com esta versão do jogo",
-      "Não foi possível abrir a repetição"},
+      "Não foi possível abrir a repetição",
+      "Ao vivo  -  Esc: sair", "Entrando para assistir a partida... %s", "A partida que você assistia terminou"},
      {"Esperando o jogador 2...", "Esc - Voltar", "Apelido: ", "Partidas", "Procurando partidas...",
       "Não há partidas abertas", "Não foi possível conectar com o servidor de partidas", "Entrar por IP: ",
       "Enter - Escolher     Esc - Voltar",
-      "Repetições", "Não há repetições salvas", "Enter - Ver    Del - Apagar    Esc - Voltar", "Del de novo para apagar", "Ranking", "Carregando o ranking...", "Ainda não há pontuações"},
+      "Repetições", "Não há repetições salvas", "Enter - Ver    Del - Apagar    Esc - Voltar", "Del de novo para apagar", "Ranking", "Carregando o ranking...", "Ainda não há pontuações", "assistir"},
      {"Você entrou no ranking online! Posição %s", "Baixando a repetição...", "Não foi possível baixar a repetição"}},
     {"italiano",
      {"Il tuo IP: %s", "In lista come %s (codice %s)", "Connessione al server delle partite...",
@@ -157,11 +162,12 @@ const Language kLanguages[] = {
       "Caricamento del replay... %s",
       "Replay  -  Esc: esci  -  Destra: più veloce",
       "Il replay non coincide più con questa versione del gioco",
-      "Impossibile aprire il replay"},
+      "Impossibile aprire il replay",
+      "In diretta  -  Esc: esci", "Entrando a guardare la partita... %s", "La partita che guardavi è finita"},
      {"In attesa del giocatore 2...", "Esc - Indietro", "Soprannome: ", "Partite", "Ricerca partite...",
       "Nessuna partita aperta", "Impossibile raggiungere il server delle partite", "Entra per IP: ",
       "Invio - Scegli     Esc - Indietro",
-      "Replay", "Nessun replay salvato", "Invio - Guarda    Canc - Elimina    Esc - Indietro", "Canc di nuovo per eliminarlo", "Classifica", "Caricamento della classifica...", "Ancora nessun punteggio"},
+      "Replay", "Nessun replay salvato", "Invio - Guarda    Canc - Elimina    Esc - Indietro", "Canc di nuovo per eliminarlo", "Classifica", "Caricamento della classifica...", "Ancora nessun punteggio", "guarda"},
      {"Sei entrato nella classifica online! Posizione %s", "Download del replay...", "Impossibile scaricare il replay"}},
     {"france",
      {"Ton IP : %s", "Dans la liste comme %s (code %s)", "Connexion au serveur de parties...",
@@ -178,11 +184,12 @@ const Language kLanguages[] = {
       "Chargement du replay... %s",
       "Replay  -  Échap : quitter  -  Droite : plus vite",
       "Le replay ne correspond plus à cette version du jeu",
-      "Impossible d'ouvrir le replay"},
+      "Impossible d'ouvrir le replay",
+      "En direct  -  Échap : quitter", "Connexion pour regarder la partie... %s", "La partie que tu regardais est terminée"},
      {"En attente du joueur 2...", "Esc - Retour", "Pseudo : ", "Parties", "Recherche de parties...",
       "Aucune partie ouverte", "Impossible de joindre le serveur de parties", "Rejoindre par IP : ",
       "Entrée - Choisir     Esc - Retour",
-      "Replays", "Aucun replay enregistré", "Entrée - Voir    Suppr - Effacer    Esc - Retour", "Suppr encore pour l'effacer", "Classement", "Chargement du classement...", "Pas encore de scores"},
+      "Replays", "Aucun replay enregistré", "Entrée - Voir    Suppr - Effacer    Esc - Retour", "Suppr encore pour l'effacer", "Classement", "Chargement du classement...", "Pas encore de scores", "regarder"},
      {"Tu es entré dans le classement en ligne ! Place %s", "Téléchargement du replay...", "Impossible de télécharger le replay"}},
 };
 
@@ -573,9 +580,10 @@ fx::Task Int3pestana::run() {
 }
 
 // The Online screen. Its sections (left and right switch them):
-//  - Partidas: the games open on the game server, and joining by address. The
-//    game sees the list through the journal (net.cpp), so this screen replays
-//    the same way on another machine if this one hosts later.
+//  - Partidas: the games open on the game server (to join) and the ones under
+//    way (to watch), and joining by address. The game sees the list through
+//    the journal (net.cpp), so this screen replays the same way on another
+//    machine if this one hosts later.
 //  - Ranking: the game server's best scores of a mode (Enter on the mode
 //    changes it), and each one's replay.
 //  - Repeticiones: the replays kept in rec/, to watch or delete.
@@ -629,7 +637,13 @@ fx::Task Int3unirse::run() {
             // The newest games first.
             games.assign(fx::net::games().rbegin(), fx::net::games().rend());
             if (games.size() > kShown) games.resize(kShown);
-            for (const fx::net::Game& game : games) rows.push_back(game.nick + "  -  " + mode_name(game.mode, game.level));
+            for (const fx::net::Game& game : games) {
+                if (game.playing)  // a game under way, to watch
+                    rows.push_back(game.nick + " vs " + game.nick2 + "  -  " + mode_name(game.mode, game.level) + "  (" +
+                                   word(W::Watch) + ")");
+                else
+                    rows.push_back(game.nick + "  -  " + mode_name(game.mode, game.level));
+            }
             if (games.empty()) {
                 const fx::net::ListStatus st = fx::net::games_status();
                 empty = st == fx::net::ListStatus::Failed ? word(W::ServerDown)
@@ -763,7 +777,10 @@ fx::Task Int3unirse::run() {
                 const fx::net::Game& game = games[item];
                 config.nick = nick;
                 write_config(config);
-                fx::net::join(game.code, server_of(config), me(config), game.nick);
+                if (game.playing)  // watching it starts the run over, and then again to come back here
+                    fx::net::spectate(game.code, server_of(config), me(config), game.nick, "--online=" + itoa(kSeccionPartidas));
+                else
+                    fx::net::join(game.code, server_of(config), me(config), game.nick);
             } else if (on_item && seccion == kSeccionRepeticiones) {
                 // The run starts over to show it, and then again to come back here.
                 fx::replay::watch(replays[item].file, "--online=" + itoa(kSeccionRepeticiones));

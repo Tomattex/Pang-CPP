@@ -454,6 +454,7 @@ void fingerprint() {
 // The frame is over: it goes into the journal and the timers move.
 void end_frame(const journal::Step& step) {
     journal::add(step);
+    net::fed();  // a session's spectators get it
     g_timer_carry += step.elapsed;
     for (int& t : timer) t += g_timer_carry / 10;
     g_timer_carry %= 10;
@@ -510,76 +511,109 @@ void catch_up(net::Catchup& c) {
 
 // Watching a replay: the run starts over from the replay's start and runs its
 // journal, the part before its game at full speed, unseen and silent, and then
-// the game at its pace, until it ends or the player leaves (Esc). Then a new
-// run of this machine's own starts, with the replay's `back_arg` on its
-// command line. Holding the right arrow plays it faster.
+// the game at its pace, until it ends or the player leaves (Esc). A live one
+// (a game under way, net::spectate()) keeps getting the host's frames as they
+// are played and runs a little behind them. Then a new run of this machine's
+// own starts, with the replay's `back_arg` on its command line. Holding the
+// right arrow plays a replay faster.
 void watch(replay::Watch& w, const std::vector<std::string>& program_args) {
     reset_engine();
     net::begin_replay();
     replay::begin_watch(w);
-    start_run(std::move(w.journal.boot), false);  // whatever it saves stays in memory
+    journal::Snapshot& j = w.journal;
+    start_run(std::move(j.boot), false);  // whatever it saves stays in memory
     audio::set_silent(true);
     g_boot();
-    bool quit = false, stop = false, shown = false;
-    uint64_t progress_at = 0, next_frame = 0;
-    int jump = 0;
-    size_t next_event = 0;
-    for (size_t r = 0; r < w.journal.runs.size() && !stop; ++r) {
-        const journal::Step& step = w.journal.runs[r].step;
-        for (uint32_t n = 0; n < w.journal.runs[r].count && !stop; ++n) {
-            for (; next_event < w.journal.events.size() && w.journal.events[next_event].frame <= g_frame; ++next_event)
-                apply_event(w.journal.events[next_event]);
-            input::apply(step.first);
-            input::set_second(step.second);
-            scheduler().run_frame();
-            // The replayed game may end the program: that only ends the replay.
-            if (g_exit_requested || scheduler().empty()) stop = true;
-            g_exit_requested = false;
-            if (g_frame % journal::kHashEvery == 0) {
-                const uint64_t h = state_hash();
-                journal::add_hash(g_frame, h);
-                const size_t i = static_cast<size_t>(g_frame / journal::kHashEvery);
-                if (i < w.journal.hashes.size() && w.journal.hashes[i] != h) {
-                    replay::mismatch();
-                    stop = true;
-                }
+    bool quit = false, stop = false, shown = false, ended = !w.live;
+    uint64_t progress_at = 0, next_frame = 0, drawn_at = 0;
+    int jump = 0, total = j.frames();
+    size_t r = 0, next_event = 0;
+    uint32_t n = 0;  // steps of run r already run
+    const auto handle_events = [&] {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {
+            if (e.type == SDL_EVENT_QUIT) quit = stop = true;
+            if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) stop = true;
+            input::handle_event(e);
+        }
+    };
+    while (!stop) {
+        if (!ended) {
+            int added = 0;
+            if (!net::spectate_more(j, added)) ended = true;
+            total += added;
+        }
+        if (r < j.runs.size() && n >= j.runs[r].count) {
+            ++r, n = 0;
+            continue;
+        }
+        if (r >= j.runs.size()) {
+            if (ended) {
+                if (w.live) replay::live_ended();
+                break;
             }
-            end_frame(step);
-
-            SDL_Event e;
-            while (SDL_PollEvent(&e)) {
-                if (e.type == SDL_EVENT_QUIT) quit = stop = true;
-                if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) stop = true;
-                input::handle_event(e);
-            }
-            if (g_frame < w.start) {
-                if (SDL_GetTicks() - progress_at >= 100) {
-                    replay::loading(g_frame, w.start);
-                    progress_at = SDL_GetTicks();
-                }
-                continue;
-            }
-            if (!shown) {
-                shown = true;
-                audio::set_silent(false);
-                next_frame = SDL_GetTicks();
-            }
-            if (!next_shown_frame()) quit = stop = true;
-            int key_count = 0;
-            const bool* keys = SDL_GetKeyboardState(&key_count);
-            const bool fast = keys && SDL_SCANCODE_RIGHT < key_count && keys[SDL_SCANCODE_RIGHT];
-            // At the game's pace (gr_wait_frame()), or four times as fast. A
-            // frame behind time is not drawn (up to the game's frame skip).
-            const uint64_t now = SDL_GetTicks();
-            if (now < next_frame) SDL_Delay(static_cast<Uint32>(next_frame - now));
-            else if (now > next_frame + 250) next_frame = now;  // far behind: no catching up
-            next_frame += fast ? std::max(1, g_frame_ms / 4) : g_frame_ms;
-            if (SDL_GetTicks() > next_frame && jump < g_max_jump) {
-                ++jump;
-            } else {
-                jump = 0;
+            // Waiting for the host's next frame.
+            handle_events();
+            if (shown && SDL_GetTicks() - drawn_at > 100) {
                 render::draw_frame();
+                drawn_at = SDL_GetTicks();
             }
+            SDL_Delay(2);
+            continue;
+        }
+        const journal::Step step = j.runs[r].step;
+        ++n;
+        for (; next_event < j.events.size() && j.events[next_event].frame <= g_frame; ++next_event)
+            apply_event(j.events[next_event]);
+        input::apply(step.first);
+        input::set_second(step.second);
+        scheduler().run_frame();
+        // The replayed game may end the program: that only ends the replay.
+        if (g_exit_requested || scheduler().empty()) stop = true;
+        g_exit_requested = false;
+        if (g_frame % journal::kHashEvery == 0) {
+            const uint64_t h = state_hash();
+            journal::add_hash(g_frame, h);
+            net::report_hash(g_frame, h);  // only to the --net-log
+            const size_t i = static_cast<size_t>(g_frame / journal::kHashEvery);
+            if (i < j.hashes.size() && j.hashes[i] != h) {
+                replay::mismatch();
+                stop = true;
+            }
+        }
+        end_frame(step);
+
+        handle_events();
+        if (g_frame < w.start) {
+            if (SDL_GetTicks() - progress_at >= 100) {
+                replay::loading(g_frame, w.start);
+                progress_at = SDL_GetTicks();
+            }
+            continue;
+        }
+        if (!shown) {
+            shown = true;
+            audio::set_silent(false);
+            next_frame = SDL_GetTicks();
+        }
+        if (!next_shown_frame()) quit = stop = true;
+        // At the game's pace (gr_wait_frame()), or four times as fast: holding
+        // the right arrow, or live when the host's frames pile up. A frame
+        // behind time is not drawn (up to the game's frame skip).
+        int key_count = 0;
+        const bool* keys = SDL_GetKeyboardState(&key_count);
+        const bool right = keys && SDL_SCANCODE_RIGHT < key_count && keys[SDL_SCANCODE_RIGHT];
+        const bool fast = w.live ? total - g_frame > 20 : right;
+        const uint64_t now = SDL_GetTicks();
+        if (now < next_frame) SDL_Delay(static_cast<Uint32>(next_frame - now));
+        else if (now > next_frame + 250) next_frame = now;  // far behind: no catching up
+        next_frame += fast ? std::max(1, g_frame_ms / 4) : g_frame_ms;
+        if (SDL_GetTicks() > next_frame && jump < g_max_jump) {
+            ++jump;
+        } else {
+            jump = 0;
+            render::draw_frame();
+            drawn_at = SDL_GetTicks();
         }
     }
     input::set_second(InputFrame{});
@@ -658,7 +692,16 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
 
             // Joining someone's game: catch up with it first.
             if (std::optional<net::Catchup> c = net::poll()) {
-                catch_up(*c);
+                if (c->spectating) {
+                    replay::Watch w;
+                    w.journal = std::move(c->journal);
+                    w.start = c->start;
+                    w.live = true;
+                    w.back_arg = c->back_arg;
+                    watch(w, program_args);
+                } else {
+                    catch_up(*c);
+                }
                 last_frame_ticks = SDL_GetTicks();
                 g_next_frame_ticks = last_frame_ticks + g_frame_ms;
                 if (g_exit_requested) break;

@@ -55,7 +55,7 @@ struct Question {
 std::optional<Question> g_question;
 std::vector<int> g_hidden;  // keys kept from the game until released
 
-bool g_watching = false;
+bool g_watching = false, g_live = false;
 
 bool g_list_wanted = false;
 std::vector<Info> g_list;
@@ -233,7 +233,7 @@ void hide(int code) {
 
 void draw() {
     if (g_watching) {
-        overlay::corner_left(text(Text::Watching), 0xffffffffu);
+        overlay::corner_left(text(g_live ? Text::Live : Text::Watching), 0xffffffffu);
         return;
     }
     if (g_question && !net::replaying()) overlay::panel({text(Text::Keep), text(Text::KeepKeys)}, 70);
@@ -353,8 +353,9 @@ void new_run() {
     g_request.reset();
 }
 
-void begin_watch(const Watch&) {
+void begin_watch(const Watch& w) {
     g_watching = true;
+    g_live = w.live;
     g_question.reset();
 }
 
@@ -367,8 +368,10 @@ bool watching() { return g_watching; }
 
 void mismatch() { overlay::notice(text(Text::Mismatch)); }
 
+void live_ended() { overlay::notice(text(Text::LiveEnded)); }
+
 void loading(int done, int total) {
-    overlay::page({text(Text::Loading, std::to_string(total > 0 ? done * 100 / total : 0) + "%")});
+    overlay::page({text(g_live ? Text::LiveLoading : Text::Loading, std::to_string(total > 0 ? done * 100 / total : 0) + "%")});
 }
 
 }  // namespace fx::replay

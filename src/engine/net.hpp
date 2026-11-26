@@ -3,6 +3,11 @@
 // frame they swap the players' input (and nothing else), so both games stay
 // identical. The host is the first player; the guest is the second.
 //
+// Others can watch a session: its host lists it on the game server and sends
+// each spectator its journal and then every frame as it is played; the
+// spectator's machine plays it like a replay (engine/replay.hpp), a little
+// behind.
+//
 // Nobody restarts. The host keeps playing while it waits; when a second player
 // joins, their machine starts the game over in place and replays the host's
 // journal (engine/journal.hpp) at full speed until both are at the same frame,
@@ -58,11 +63,18 @@ void join(const std::string& target, const std::string& server, const Me& me, co
 struct Game {
     std::string code, nick;
     int mode = 0, level = 0;
+    bool playing = false;  // a session under way, to watch (nick2: the second player)
+    std::string nick2;
 };
 void refresh_games(const std::string& server);
 enum class ListStatus { Idle, Loading, Ready, Failed };
 ListStatus games_status();
 const std::vector<Game>& games();
+
+// Watches the game under way `code` (a playing one of games()). Once it ends
+// (or the spectator leaves) the run starts over with `back_arg`.
+void spectate(const std::string& code, const std::string& server, const Me& me, const std::string& label,
+              const std::string& back_arg);
 
 // During a session, the players' nicknames (0 the host, 1 the guest).
 const std::string& player_name(int player);
@@ -112,6 +124,10 @@ void start_from_args();  // once the game is running
 struct Catchup {
     journal::Snapshot journal;
     int start = 0;  // the frame both run together from (= the journal's length)
+    // Watching it (net::spectate()), not playing it: it goes on with
+    // spectate_more(), and then the run starts over with `back_arg`.
+    bool spectating = false;
+    std::string back_arg;
 };
 // Once per frame, before it runs: moves the connection along. Returns the
 // host's game when this machine has to catch up with it.
@@ -131,6 +147,13 @@ void begin(int frame);   // caught up: the session runs from `frame`
 // session and no list.
 void begin_replay();
 void end_replay();
+
+// Spectating: what arrived of the host's game since the last call goes into
+// `journal` (`added`: frames). False once it is over (the host's session
+// ended, or the connection did).
+bool spectate_more(journal::Snapshot& journal, int& added);
+// The host, after each frame went into the journal: its spectators get it.
+void fed();
 
 // Which build of the game this is: online play only connects the same one,
 // and replays note it.

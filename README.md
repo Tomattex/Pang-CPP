@@ -101,6 +101,9 @@ No existe en el original: es un extra que no cambia nada del juego cuando no se 
 - **Unirse**: en el menú principal, el botón **Online** (arriba a la izquierda) muestra las
   partidas abiertas (se actualiza cada 5 segundos). Elegís una con las flechas e Intro, el juego
   se pone al día con el del host en un momento y aparecés en su partida como jugador 2.
+- **Mirar**: en esa misma lista aparecen las partidas en juego, "Ana vs Bob - Modo Aventura
+  (mirar)". Intro entra a mirarla en vivo, un poco detrás de los jugadores; Esc sale, y cuando la
+  partida termina se vuelve a la lista. Hasta 6 espectadores por partida.
 - **Apodo**: arriba en esa misma pantalla (Intro para cambiarlo). Se guarda en `online.cfg` y
   es lo que ven los demás en la lista y en el marcador.
 - **Por IP**: abajo en esa pantalla se puede escribir la IP de alguien en vez de usar la lista
@@ -123,6 +126,13 @@ conexión se corta con un aviso y cada uno sigue solo. El invitado no escribe na
 mientras juega en la partida de otro.
 
 Solo se conectan dos ejecutables compilados del mismo commit y con los mismos datos del juego.
+
+Para los espectadores, el host de una sesión creada con el servidor la deja listada ahí mientras
+dura, y por cada espectador abre otra conexión por la que le manda su diario y después cada
+frame (las teclas de los dos). La máquina del espectador lo reproduce como una repetición que
+sigue llegando: se pone al día sin mostrar nada y después va a su ritmo, acelerando si se le
+juntan frames. A los jugadores no les cambia nada: si un espectador se atrasa demasiado, se lo
+corta a él.
 
 ### Repeticiones
 
@@ -167,7 +177,7 @@ total), el segundo argumento: `pixpang-server [puerto] [carpeta]`, por defecto `
 SDL, que en cuanto empareja a dos solo pasa bytes de uno al otro. Está pensado para quedar
 andando meses: cada conexión tiene tiempo límite en cada estado, la memoria por conexión está
 acotada (si uno manda más rápido de lo que el otro lee, se le deja de leer y TCP lo frena) y hay
-topes de conexiones por IP (8), de salas por IP (3) y en total (500). Se prueba con
+topes de conexiones por IP (16, un host con espectadores usa varias), de salas por IP (3) y en total (500). Se prueba con
 `tools/server_stress.py` (clientes que hacen de todo, incluso portarse mal) y en cada cambio,
 en GitHub Actions, se compila con g++ 14 sin warnings y se carga con AddressSanitizer +
 LeakSanitizer (`.github/workflows/server.yml`).

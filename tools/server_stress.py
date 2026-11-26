@@ -1,5 +1,5 @@
 # Load test for pixpang-server (src/tools/server.cpp): simulated clients doing
-# everything a client can do (rooms, games, ranking scores and their replays),
+# everything a client can do (rooms, games, spectators, ranking scores and their replays),
 # plus misbehaving ones, while the server's memory and open handles are sampled. Runs on the same machine as the server: every
 # simulated client uses its own 127.x.y.z address, so the per-address limits
 # are exercised too.
@@ -244,7 +244,7 @@ def do_waiting_host(src):
 def do_too_many(src):
     # More connections than one address may have: the extra ones are closed at once.
     socks = []
-    for _ in range(12):
+    for _ in range(22):  # the server takes 16 from one address
         try:
             socks.append(Line(src, timeout=3))
         except OSError:
@@ -261,6 +261,89 @@ def do_too_many(src):
     if dropped < 4:
         fail("per-address limit not applied (%d dropped)" % dropped)
     note("too_many")
+
+
+# --- Spectators ------------------------------------------------------------------------------
+
+def live_game(src, nick="vivo"):
+    h = Line(src)
+    h.send(f"PXSERVER 1 LIVE\t{nick}\totro\t1\t0\n")
+    room = h.line()
+    if not room.startswith("ROOM "):
+        raise RuntimeError("live host got " + room)
+    return h, room[5:]
+
+
+def do_spectate(srcs):
+    # The host lists its game; a spectator asks to watch; the host opens a feed for it,
+    # and what the feed sends reaches the spectator.
+    h, code = live_game(srcs[0])
+    if random.random() < 0.3:
+        if not any(g[0] == "PLAYING" and g[1] == code for g in (l.split("\t") for l in list_lines(srcs[1]))):
+            fail("live game %s missing from the list" % code)
+    v = Line(srcs[1])
+    v.send(f"PXSERVER 1 WATCH\t{code}\tmiron\n")
+    viewer = h.line().split("\t")
+    if viewer[0] != "VIEWER" or len(viewer) < 3 or viewer[2] != "miron":
+        fail("live host got %r" % viewer)
+        return h.close(), v.close()
+    if random.random() < 0.15:  # the host never opens the feed: the spectator is let go
+        if not v.closed_within(25):
+            fail("spectator without a feed not closed")
+        h.close(), v.close()
+        return note("spectate_nofeed")
+    f = Line(srcs[0])
+    f.send(f"PXSERVER 1 FEED\t{viewer[1]}\n")
+    if f.line() != "PEER\tmiron" or v.line() != "PEER\tvivo":
+        fail("bad PEER lines for a feed")
+    data = random.randbytes(random.randint(1, 500_000))
+    f.send(data)
+    got = bytearray(v.buf)
+    v.s.settimeout(30)
+    while len(got) < len(data):
+        d = v.s.recv(65536)
+        if not d:
+            break
+        got += d
+    if bytes(got) != data:
+        fail("feed bytes differ (%d/%d)" % (len(got), len(data)))
+    for c in random.sample([f, v, h], 3):
+        c.close(abrupt=random.random() < 0.3)
+    note("spectate")
+
+
+def do_spectate_gone(srcs):
+    # The game ends while a spectator waits for its feed: it gets ERROR room.
+    h, code = live_game(srcs[0])
+    v = Line(srcs[1])
+    v.send(f"PXSERVER 1 WATCH\t{code}\tx\n")
+    h.line()
+    h.close(abrupt=random.random() < 0.5)
+    try:
+        got = v.line()
+        if not got.startswith("ERROR"):
+            fail("spectator of a gone game got " + got)
+    except EOFError:
+        pass
+    v.close()
+    note("spectate_gone")
+
+
+def do_watch_bad(src):
+    c = Line(src)
+    c.send(random.choice(("PXSERVER 1 WATCH\tIOIO\tx\n", "PXSERVER 1 FEED\tNOPENOPE\n")))
+    if not c.line().startswith("ERROR"):
+        fail("watch or feed of nothing not refused")
+    c.close()
+    note("watch_bad")
+
+
+def list_lines(src):
+    c = Line(src)
+    c.send("PXSERVER 1 LIST\n")
+    lines = read_all_lines(c)
+    c.close()
+    return lines
 
 
 # --- Ranking ---------------------------------------------------------------------------------
@@ -378,8 +461,8 @@ def do_download(src, score_id):
 
 SCENARIOS = [(do_list, 1), (do_host_vanish, 1), (do_pair, 2), (do_slow_reader, 2), (do_garbage, 1), (do_idle, 1),
              (do_join_bad, 1), (do_waiting_host, 1), (do_too_many, 1), (do_score, 1), (do_score_bad, 1),
-             (do_ranking, 1)]
-WEIGHTS = [6, 4, 6, 1, 2, 1, 2, 2, 1, 4, 1, 3]
+             (do_ranking, 1), (do_spectate, 2), (do_spectate_gone, 2), (do_watch_bad, 1)]
+WEIGHTS = [6, 4, 6, 1, 2, 1, 2, 2, 1, 4, 1, 3, 4, 1, 1]
 
 
 def worker(n):
