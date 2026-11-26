@@ -2,6 +2,19 @@
 rem Sets up the MSVC x64 environment and puts CMake/Ninja on the PATH.
 rem Called by build.bat and tools\compile.bat.
 set "VCVARS="
+
+rem A build folder already configured keeps its Visual Studio: one version's
+rem compiler with another's headers does not compile.
+set "CACHED_CL="
+set "CMAKE_CACHE=%~dp0..\build\CMakeCache.txt"
+if exist "%CMAKE_CACHE%" for /f "tokens=1,* delims==" %%a in ('findstr /b /c:"CMAKE_CXX_COMPILER:" "%CMAKE_CACHE%"') do set "CACHED_CL=%%b"
+if not defined CACHED_CL goto :latest
+set "CACHED_CL=%CACHED_CL:/=\%"
+for /f "tokens=1 delims=|" %%r in ("%CACHED_CL:\VC\Tools\=|%") do set "VCVARS=%%r\VC\Auxiliary\Build\vcvars64.bat"
+if exist "%VCVARS%" goto :found
+set "VCVARS="
+
+:latest
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if not exist "%VSWHERE%" goto :scan
 for /f "usebackq tokens=*" %%i in (`call "%%VSWHERE%%" -all -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VCVARS=%%i\VC\Auxiliary\Build\vcvars64.bat"
