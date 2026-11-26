@@ -73,6 +73,8 @@ add_library(fxrt STATIC
     src/engine/socket.cpp
     src/engine/journal.cpp
     src/engine/net.cpp
+    src/engine/overlay.cpp
+    src/engine/replay.cpp
 )
 target_include_directories(fxrt PUBLIC src)
 target_include_directories(fxrt SYSTEM PRIVATE third_party/stb third_party/jar_xm)

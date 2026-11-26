@@ -157,4 +157,6 @@ void reset_globals() {
     fmars_bichos = 0;
     fmars_song = 0;
     p2_online = 0;  // online.hpp
+    seccion_online = kSeccionPartidas;
+    volver_online = 0;
 }

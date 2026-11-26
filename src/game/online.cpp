@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "engine/net.hpp"
+#include "engine/overlay.hpp"
+#include "engine/replay.hpp"
 #include "game/game.hpp"
 
 #ifndef PIXPANG_DEFAULT_SERVER
@@ -17,14 +19,19 @@ namespace {
 
 // --- Words -----------------------------------------------------------------------------------
 
-enum class W { Waiting, BackKey, Nick, Games, Searching, NoGames, ServerDown, JoinIp, ChooseKeys, Count };
+enum class W {
+    Waiting, BackKey, Nick, Games, Searching, NoGames, ServerDown, JoinIp, ChooseKeys,
+    TabReplays, NoReplays, ReplayKeys, DeleteAgain, Count
+};
 constexpr int kNetWords = static_cast<int>(fx::net::Text::Desync) + 1;
+constexpr int kReplayWords = static_cast<int>(fx::replay::Text::Unreadable) + 1;
 constexpr int kMenuWords = static_cast<int>(W::Count);
 
 struct Language {
-    const char* name;              // lng file name
-    const char* net[kNetWords];    // in fx::net::Text order
-    const char* menu[kMenuWords];  // in W order
+    const char* name;                  // lng file name
+    const char* net[kNetWords];        // in fx::net::Text order
+    const char* replay[kReplayWords];  // in fx::replay::Text order
+    const char* menu[kMenuWords];      // in W order
 };
 
 // One entry per lng/*.lng file of the game.
@@ -37,9 +44,18 @@ const Language kLanguages[] = {
       "Esa partida ya no está abierta", "No se pudo usar el servidor de partidas",
       "Para usar un código falta el servidor en online.cfg", "Se cortó la conexión con el otro jugador",
       "Las partidas dejaron de coincidir: conexión cortada"},
-     {"Esperando al jugador 2...", "Esc - Volver", "Apodo: ", "Partidas abiertas", "Buscando partidas...",
+     {"¿Guardar la repetición?",
+      "(S) Sí     (N) No",
+      "Repetición guardada",
+      "No se pudo guardar la repetición",
+      "Cargando la repetición... %s",
+      "Repetición  -  Esc: salir  -  Derecha: más rápido",
+      "La repetición dejó de coincidir con esta versión del juego",
+      "No se pudo abrir la repetición"},
+     {"Esperando al jugador 2...", "Esc - Volver", "Apodo: ", "Partidas", "Buscando partidas...",
       "No hay partidas abiertas", "No se pudo conectar con el servidor de partidas", "Unirse por IP: ",
-      "Intro - Elegir     Esc - Volver"}},
+      "Intro - Elegir     Esc - Volver",
+      "Repeticiones", "No hay repeticiones guardadas", "Intro - Ver    Supr - Borrar    Esc - Volver", "Supr otra vez para borrarla"}},
     {"english",
      {"Your IP: %s", "Listed as %s (code %s)", "Connecting to the game server...", "Player 2 is connecting...",
       "%s is joining... %s", "Connecting to %s...", "Joining %s's game... %s", "Port %s is in use",
@@ -47,8 +63,17 @@ const Language kLanguages[] = {
       "The other player has different game files", "That game is no longer open", "Could not use the game server",
       "A code needs the server in online.cfg", "The connection with the other player was lost",
       "The two games stopped matching: disconnected"},
-     {"Waiting for player 2...", "Esc - Back", "Nickname: ", "Open games", "Looking for games...", "No open games",
-      "Could not reach the game server", "Join by IP: ", "Enter - Choose     Esc - Back"}},
+     {"Keep the replay?",
+      "(Y) Yes     (N) No",
+      "Replay saved",
+      "Could not save the replay",
+      "Loading the replay... %s",
+      "Replay  -  Esc: leave  -  Right: faster",
+      "The replay stopped matching this version of the game",
+      "Could not open the replay"},
+     {"Waiting for player 2...", "Esc - Back", "Nickname: ", "Games", "Looking for games...", "No open games",
+      "Could not reach the game server", "Join by IP: ", "Enter - Choose     Esc - Back",
+      "Replays", "No replays saved", "Enter - Watch    Del - Delete    Esc - Back", "Del again to delete it"}},
     {"catala",
      {"La teva IP: %s", "A la llista com a %s (codi %s)", "Connectant amb el servidor de partides...",
       "El jugador 2 s'està connectant...", "%s s'està unint... %s", "Connectant amb %s...",
@@ -57,9 +82,18 @@ const Language kLanguages[] = {
       "Aquesta partida ja no està oberta", "No s'ha pogut fer servir el servidor de partides",
       "Per fer servir un codi cal el servidor a online.cfg", "S'ha perdut la connexió amb l'altre jugador",
       "Les partides han deixat de coincidir: desconnectat"},
-     {"Esperant el jugador 2...", "Esc - Tornar", "Àlies: ", "Partides obertes", "Buscant partides...",
+     {"Desar la repetició?",
+      "(S) Sí     (N) No",
+      "Repetició desada",
+      "No s'ha pogut desar la repetició",
+      "Carregant la repetició... %s",
+      "Repetició  -  Esc: sortir  -  Dreta: més ràpid",
+      "La repetició ha deixat de coincidir amb aquesta versió del joc",
+      "No s'ha pogut obrir la repetició"},
+     {"Esperant el jugador 2...", "Esc - Tornar", "Àlies: ", "Partides", "Buscant partides...",
       "No hi ha partides obertes", "No s'ha pogut connectar amb el servidor de partides", "Unir-se per IP: ",
-      "Intro - Triar     Esc - Tornar"}},
+      "Intro - Triar     Esc - Tornar",
+      "Repeticions", "No hi ha repeticions desades", "Intro - Veure    Supr - Esborrar    Esc - Tornar", "Supr un altre cop per esborrar-la"}},
     {"galego",
      {"A túa IP: %s", "Na lista como %s (código %s)", "Conectando co servidor de partidas...",
       "O xogador 2 estase conectando...", "%s estase unindo... %s", "Conectando con %s...",
@@ -68,9 +102,18 @@ const Language kLanguages[] = {
       "Esa partida xa non está aberta", "Non se puido usar o servidor de partidas",
       "Para usar un código falta o servidor en online.cfg", "Perdeuse a conexión co outro xogador",
       "As partidas deixaron de coincidir: desconectado"},
-     {"Agardando polo xogador 2...", "Esc - Volver", "Alcume: ", "Partidas abertas", "Buscando partidas...",
+     {"Gardar a repetición?",
+      "(S) Si     (N) Non",
+      "Repetición gardada",
+      "Non se puido gardar a repetición",
+      "Cargando a repetición... %s",
+      "Repetición  -  Esc: saír  -  Dereita: máis rápido",
+      "A repetición deixou de coincidir con esta versión do xogo",
+      "Non se puido abrir a repetición"},
+     {"Agardando polo xogador 2...", "Esc - Volver", "Alcume: ", "Partidas", "Buscando partidas...",
       "Non hai partidas abertas", "Non se puido conectar co servidor de partidas", "Unirse por IP: ",
-      "Intro - Escoller     Esc - Volver"}},
+      "Intro - Escoller     Esc - Volver",
+      "Repeticións", "Non hai repeticións gardadas", "Intro - Ver    Supr - Borrar    Esc - Volver", "Supr outra vez para borrala"}},
     {"portuguese",
      {"O seu IP: %s", "Na lista como %s (código %s)", "Conectando com o servidor de partidas...",
       "O jogador 2 está conectando...", "%s está entrando... %s", "Conectando com %s...",
@@ -79,9 +122,18 @@ const Language kLanguages[] = {
       "Essa partida já não está aberta", "Não foi possível usar o servidor de partidas",
       "Para usar um código falta o servidor em online.cfg", "A conexão com o outro jogador caiu",
       "As partidas deixaram de coincidir: desconectado"},
-     {"Esperando o jogador 2...", "Esc - Voltar", "Apelido: ", "Partidas abertas", "Procurando partidas...",
+     {"Salvar a repetição?",
+      "(S) Sim     (N) Não",
+      "Repetição salva",
+      "Não foi possível salvar a repetição",
+      "Carregando a repetição... %s",
+      "Repetição  -  Esc: sair  -  Direita: mais rápido",
+      "A repetição deixou de coincidir com esta versão do jogo",
+      "Não foi possível abrir a repetição"},
+     {"Esperando o jogador 2...", "Esc - Voltar", "Apelido: ", "Partidas", "Procurando partidas...",
       "Não há partidas abertas", "Não foi possível conectar com o servidor de partidas", "Entrar por IP: ",
-      "Enter - Escolher     Esc - Voltar"}},
+      "Enter - Escolher     Esc - Voltar",
+      "Repetições", "Não há repetições salvas", "Enter - Ver    Del - Apagar    Esc - Voltar", "Del de novo para apagar"}},
     {"italiano",
      {"Il tuo IP: %s", "In lista come %s (codice %s)", "Connessione al server delle partite...",
       "Il giocatore 2 si sta connettendo...", "%s sta entrando... %s", "Connessione a %s...",
@@ -90,9 +142,18 @@ const Language kLanguages[] = {
       "Questa partita non è più aperta", "Impossibile usare il server delle partite",
       "Per usare un codice serve il server in online.cfg", "Connessione con l'altro giocatore persa",
       "Le partite non coincidono più: disconnesso"},
-     {"In attesa del giocatore 2...", "Esc - Indietro", "Soprannome: ", "Partite aperte", "Ricerca partite...",
+     {"Salvare il replay?",
+      "(S) Sì     (N) No",
+      "Replay salvato",
+      "Impossibile salvare il replay",
+      "Caricamento del replay... %s",
+      "Replay  -  Esc: esci  -  Destra: più veloce",
+      "Il replay non coincide più con questa versione del gioco",
+      "Impossibile aprire il replay"},
+     {"In attesa del giocatore 2...", "Esc - Indietro", "Soprannome: ", "Partite", "Ricerca partite...",
       "Nessuna partita aperta", "Impossibile raggiungere il server delle partite", "Entra per IP: ",
-      "Invio - Scegli     Esc - Indietro"}},
+      "Invio - Scegli     Esc - Indietro",
+      "Replay", "Nessun replay salvato", "Invio - Guarda    Canc - Elimina    Esc - Indietro", "Canc di nuovo per eliminarlo"}},
     {"france",
      {"Ton IP : %s", "Dans la liste comme %s (code %s)", "Connexion au serveur de parties...",
       "Le joueur 2 se connecte...", "%s rejoint la partie... %s", "Connexion à %s...",
@@ -101,9 +162,18 @@ const Language kLanguages[] = {
       "Cette partie n'est plus ouverte", "Impossible d'utiliser le serveur de parties",
       "Un code demande le serveur dans online.cfg", "Connexion perdue avec l'autre joueur",
       "Les parties ne correspondent plus : déconnecté"},
-     {"En attente du joueur 2...", "Esc - Retour", "Pseudo : ", "Parties ouvertes", "Recherche de parties...",
+     {"Garder le replay ?",
+      "(O) Oui     (N) Non",
+      "Replay enregistré",
+      "Impossible d'enregistrer le replay",
+      "Chargement du replay... %s",
+      "Replay  -  Échap : quitter  -  Droite : plus vite",
+      "Le replay ne correspond plus à cette version du jeu",
+      "Impossible d'ouvrir le replay"},
+     {"En attente du joueur 2...", "Esc - Retour", "Pseudo : ", "Parties", "Recherche de parties...",
       "Aucune partie ouverte", "Impossible de joindre le serveur de parties", "Rejoindre par IP : ",
-      "Entrée - Choisir     Esc - Retour"}},
+      "Entrée - Choisir     Esc - Retour",
+      "Replays", "Aucun replay enregistré", "Entrée - Voir    Suppr - Effacer    Esc - Retour", "Suppr encore pour l'effacer"}},
 };
 
 const Language& language(const std::string& name) {
@@ -124,6 +194,8 @@ std::string word(W w) { return language(current_language()).menu[static_cast<int
 std::string net_text(fx::net::Text id, const std::string& lang) {
     return language(lang.empty() ? current_language() : lang).net[static_cast<int>(id)];
 }
+
+std::string replay_text(fx::replay::Text id) { return language(current_language()).replay[static_cast<int>(id)]; }
 
 // What is being played, in the game's own words (its lng files).
 std::string mode_name(int mode, int level) {
@@ -244,6 +316,37 @@ int online_button() {
 // The main menu's other buttons check `elegido` against their own number.
 constexpr int kOnlineButton = 50;
 
+// --- Replays ---------------------------------------------------------------------------------
+
+// "Tomás", or "Tomás / Ana" when both played.
+std::string players_of(const fx::replay::Info& r) {
+    if (r.players == 3) return r.names[0] + " / " + r.names[1];
+    return r.players == 2 ? r.names[1] : r.names[0];
+}
+
+std::string points_of(const fx::replay::Info& r) {
+    if (r.players == 3) return itoa(r.points[0]) + " / " + itoa(r.points[1]);
+    return itoa(r.players == 2 ? r.points[1] : r.points[0]);
+}
+
+// A line of the list as wide as fits (`font`, up to `width` pixels).
+std::string fit(int font, std::string text, int width) {
+    if (text_width(font, text) <= width) return text;
+    while (!text.empty() && text_width(font, text + "...") > width) text = substr(text, 0, -2);
+    return text + "...";
+}
+
+std::string replay_line(const fx::replay::Info& r) {
+    return players_of(r) + "  -  " + mode_name(r.mode, r.level) + "  -  " + points_of(r);
+}
+
+// When it was played and how long it lasted.
+std::string replay_detail(const fx::replay::Info& r) {
+    const int secs = std::max(0, r.seconds);
+    const std::string mins = itoa(secs / 60) + ":" + (secs % 60 < 10 ? "0" : "") + itoa(secs % 60);
+    return ftime("%d/%m/%Y %H:%M", static_cast<int>(r.date)) + "   (" + mins + ")";
+}
+
 // --- The second player's view of the HUD ----------------------------------------------------
 // On the guest's screen the two players' corners of the HUD (marcadores())
 // swap places, so each player sees themselves on the left. Only the drawing
@@ -301,12 +404,13 @@ std::string online_name(int player, const std::string& otherwise) {
 }
 
 void setup_online() {
-    fx::net::Look look;
+    fx::overlay::Look look;
     look.font = "./fnt/textos.fnt";
     look.palette_font = "./fnt/creditos.fnt";  // the first font Main loads gives the palette
     look.background = "./cosas/pixpang2.png";
-    look.text = net_text;
-    fx::net::set_look(std::move(look));
+    fx::overlay::set_look(std::move(look));
+    fx::net::set_words(net_text);
+    fx::replay::set_words(replay_text);
     fx::render::set_mirror({400, hud_mirror_process, hud_mirror_text});
 }
 
@@ -397,19 +501,65 @@ fx::Task Int3_cuadroonline::run() {  // like Int3_cuadrosalir, on the other side
     spawn<Int3unirse>();
 }
 
-// The list of open games, plus the nickname and joining by address. The game
-// sees the list through the journal (net.cpp), so this screen replays the
-// same way on another machine if this one hosts later.
+// Back from watching a replay the run starts with --online=<section>.
+void lee_args_online() {
+    for (const std::string& a : fx::argv) {
+        if (!a.starts_with("--online=")) continue;
+        volver_online = 1;
+        seccion_online = std::clamp(atoi(a.substr(9)), 0, kSecciones - 1);
+    }
+}
+
+void partida_empieza() {
+    fx::replay::Info info;
+    info.mode = modo_juego;
+    info.players = players;
+    if (fx::net::active()) {
+        info.names[0] = fx::net::player_name(0);
+        info.names[1] = fx::net::player_name(1);
+    } else {
+        const Config config = read_config();
+        info.names[0] = config.nick.empty() ? textos[0] : config.nick;
+        info.names[1] = textos[1];
+    }
+    fx::replay::game_started(info);
+}
+
+void partida_termina() { fx::replay::game_ended(p1_puntos, p2_puntos, mundo + 1); }
+
+fx::Task Int3pestana::run() {
+    graph = write_in_map(fnt1, nombre, 4);
+    y = 225;
+    z = -1;
+    while (exists(pantalla)) {
+        const bool shown = seccion_online == seccion;
+        alpha = shown ? 255 : 120;
+        size = shown ? 100 : 80;
+        co_await frame();
+    }
+    unload_map(0, graph);
+}
+
+// The Online screen. Its sections (left and right switch them):
+//  - Partidas: the games open on the game server, and joining by address. The
+//    game sees the list through the journal (net.cpp), so this screen replays
+//    the same way on another machine if this one hosts later.
+//  - Repeticiones: the replays kept in rec/, to watch or delete.
+// The nickname, on top, is the same for all.
 fx::Task Int3unirse::run() {
-    constexpr int kShown = 5;  // games listed at once (the newest)
-    constexpr int kNickY = 180, kGamesY = 262, kGameStep = 34, kIpY = 440;
+    constexpr int kShown = 5;  // rows of a list at once
+    constexpr int kNickY = 180, kTabsY = 225, kRowsY = 262, kRowStep = 34, kLastY = 440, kKeysY = 520;
+    constexpr int kListWidth = 730;
     Config config = read_config();
     std::string nick = nick_of(config);
     enum { kNone, kEditNick, kEditIp };
-    int row = 1;  // 0 the nickname, 1..games the games, then the address
+    int seccion = std::clamp(seccion_online, 0, kSecciones - 1);
+    int row = 2;  // 0 the nickname, 1 the sections, then the section's rows
     int editing = kNone;
     std::string typing;  // not the game's `entry`: this screen is not part of the game
     int frames = 0;
+    int first = 0;            // the first replay shown (the list scrolls)
+    bool delete_asked = false;  // Del once: the next one deletes
     std::vector<int> texts;
 
     co_await frame(retraso);
@@ -418,40 +568,64 @@ fx::Task Int3unirse::run() {
     mouse.graph = 0;
     set_text_color(color_texto[0]);
     write(fnt1, 400, 130, 4, "Online");
-    write(fnt1, 400, 225, 4, word(W::Games));
-    write(fnt1, 400, 520, 4, word(W::ChooseKeys));
     fx::net::set_status_place(475);
     graph = 702;  // the menus' marker
     x = 25;
+    spawn<Int3pestana>(250, kSeccionPartidas, word(W::Games), id());
+    spawn<Int3pestana>(550, kSeccionRepeticiones, word(W::TabReplays), id());
     while (key(_enter)) co_await frame();
+    if (seccion == kSeccionRepeticiones) fx::replay::refresh_list();
     for (;;) {
-        if (frames++ % 300 == 0) fx::net::refresh_games(server_of(config));  // every 5 seconds
+        seccion_online = seccion;  // the section names follow it, and a replay comes back to it
+        if (seccion == kSeccionPartidas && frames++ % 300 == 0) fx::net::refresh_games(server_of(config));  // every 5 s
 
-        // The newest games first.
-        std::vector<fx::net::Game> games(fx::net::games().rbegin(), fx::net::games().rend());
-        if (games.size() > kShown) games.resize(kShown);
-        const int count = static_cast<int>(games.size());
-        const int ip_row = count + 1;
-        if (editing == kNone) row = std::clamp(row, 0, ip_row);
+        // The section's rows.
+        std::vector<std::string> rows;
+        std::string empty, detail;
+        std::vector<fx::net::Game> games;
+        const std::vector<fx::replay::Info>& replays = fx::replay::list();
+        if (seccion == kSeccionPartidas) {
+            // The newest games first.
+            games.assign(fx::net::games().rbegin(), fx::net::games().rend());
+            if (games.size() > kShown) games.resize(kShown);
+            for (const fx::net::Game& game : games) rows.push_back(game.nick + "  -  " + mode_name(game.mode, game.level));
+            if (games.empty()) {
+                const fx::net::ListStatus st = fx::net::games_status();
+                empty = st == fx::net::ListStatus::Failed ? word(W::ServerDown)
+                        : st == fx::net::ListStatus::Ready ? word(W::NoGames)
+                                                           : word(W::Searching);
+            }
+        } else {
+            for (const fx::replay::Info& r : replays) rows.push_back(replay_line(r));
+            if (replays.empty()) empty = word(W::NoReplays);
+        }
+        const int count = static_cast<int>(rows.size());
+        // Partidas ends with the address to join; Repeticiones with its rows
+        // (an empty list still has one, its message: the cursor stays down there
+        // while the list is on its way).
+        const int ip_row = seccion == kSeccionPartidas ? 2 + count : -1;
+        const int last_row = seccion == kSeccionPartidas ? ip_row : std::max(2, 1 + count);
+        if (editing == kNone) row = std::clamp(row, 0, last_row);
+        if (editing == kEditNick) row = 0;
+        if (editing == kEditIp) row = ip_row;
+        const int item = row - 2;  // the row's game or replay, if it is one
+        const bool on_item = item >= 0 && item < count;
+        if (on_item) first = std::clamp(first, item - kShown + 1, item);
+        first = std::clamp(first, 0, std::max(0, count - kShown));
+        if (seccion == kSeccionRepeticiones && on_item) detail = delete_asked ? word(W::DeleteAgain) : replay_detail(replays[item]);
 
         for (int t : texts) delete_text(t);
         texts.clear();
         const std::string typed = typing + prompt;
         texts.push_back(write(fnt1, 50, kNickY, 3, word(W::Nick) + (editing == kEditNick ? typed : nick)));
-        for (int i = 0; i < count; ++i)
-            texts.push_back(write(fnt1, 50, kGamesY + kGameStep * i, 3,
-                                  games[i].nick + "  -  " + mode_name(games[i].mode, games[i].level)));
-        if (count == 0) {
-            const fx::net::ListStatus st = fx::net::games_status();
-            const std::string why = st == fx::net::ListStatus::Failed ? word(W::ServerDown)
-                                    : st == fx::net::ListStatus::Ready ? word(W::NoGames)
-                                                                       : word(W::Searching);
-            texts.push_back(write(fnt1, 400, kGamesY, 4, why));
-        }
-        texts.push_back(write(fnt1, 50, kIpY, 3, word(W::JoinIp) + (editing == kEditIp ? typed : config.ip)));
-        if (editing == kEditNick) row = 0;
-        if (editing == kEditIp) row = ip_row;
-        y = row == 0 ? kNickY : row == ip_row ? kIpY : kGamesY + kGameStep * (row - 1);
+        for (int i = first; i < count && i < first + kShown; ++i)
+            texts.push_back(write(fnt1, 50, kRowsY + kRowStep * (i - first), 3, fit(fnt1, rows[i], kListWidth)));
+        if (!empty.empty()) texts.push_back(write(fnt1, 400, kRowsY, 4, empty));
+        if (seccion == kSeccionPartidas)
+            texts.push_back(write(fnt1, 50, kLastY, 3, word(W::JoinIp) + (editing == kEditIp ? typed : config.ip)));
+        if (!detail.empty()) texts.push_back(write(fnt1, 400, kLastY, 4, detail));
+        texts.push_back(write(fnt1, 400, kKeysY, 4, word(seccion == kSeccionPartidas ? W::ChooseKeys : W::ReplayKeys)));
+        y = row == 0 ? kNickY : row == 1 ? kTabsY : row == ip_row ? kLastY : kRowsY + kRowStep * (item - first);
 
         if (editing != kNone) {
             // Typing, like the game's own input() process.
@@ -486,10 +660,22 @@ fx::Task Int3unirse::run() {
         if (key(_up) && row > 0) {
             while (key(_up)) co_await frame();
             row--;
+            delete_asked = false;
         }
-        if (key(_down) && row < ip_row) {
+        if (key(_down) && row < last_row) {
             while (key(_down)) co_await frame();
             row++;
+            delete_asked = false;
+        }
+        if (key(_left) || key(_right)) {
+            const int step = key(_right) ? 1 : -1;
+            while (key(_left) || key(_right)) co_await frame();
+            seccion = (seccion + step + kSecciones) % kSecciones;
+            first = 0;
+            delete_asked = false;
+            if (row > 1) row = 2;
+            if (seccion == kSeccionPartidas) frames = 0;  // asks for the list again
+            if (seccion == kSeccionRepeticiones) fx::replay::refresh_list();
         }
         if (key(_esc)) {
             while (key(_esc)) co_await frame();
@@ -499,6 +685,14 @@ fx::Task Int3unirse::run() {
             spawn<Titulo>();
             co_return;
         }
+        if (key(_del) && seccion == kSeccionRepeticiones && on_item) {
+            while (key(_del)) co_await frame();
+            if (delete_asked) {
+                fx::replay::remove(replays[item].file);
+                fx::replay::refresh_list();
+            }
+            delete_asked = !delete_asked;
+        }
         if (key(_enter)) {
             while (key(_enter)) co_await frame();
             if (row == 0) {
@@ -507,13 +701,16 @@ fx::Task Int3unirse::run() {
             } else if (row == ip_row) {
                 editing = kEditIp;
                 typing = config.ip;
-            } else {
+            } else if (on_item && seccion == kSeccionPartidas) {
                 // Once connected this machine starts the game over in place
                 // and this screen is gone.
-                const fx::net::Game& game = games[row - 1];
+                const fx::net::Game& game = games[item];
                 config.nick = nick;
                 write_config(config);
                 fx::net::join(game.code, server_of(config), me(config), game.nick);
+            } else if (on_item && seccion == kSeccionRepeticiones) {
+                // The run starts over to show it, and then again to come back here.
+                fx::replay::watch(replays[item].file, "--online=" + itoa(kSeccionRepeticiones));
             }
         }
         co_await frame();

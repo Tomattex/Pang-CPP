@@ -29,9 +29,11 @@ struct SavedData {
 } g_saved;
 
 // What PiX Pang writes or a player adds: everything else is the game itself.
+// (rec/ holds the port's replays, which the game never reads: they stay out of
+// journals, or every replay would carry all the earlier ones.)
 constexpr std::string_view kSavedFiles[] = {"opciones.dat", "records.dat", "chetos",
                                             "tour.sav",     "partida.dat", "partida.png"};
-constexpr std::string_view kSavedDirs[] = {"pantallas/", "custom/", "rec/"};
+constexpr std::string_view kSavedDirs[] = {"pantallas/", "custom/"};
 constexpr std::string_view kGameDirs[] = {"fpg", "fnt", "wav", "cd-ogg", "tour", "cosas", "fondos", "lng"};
 
 // `path` relative to the data directory, lower case with '/'; "" if outside.

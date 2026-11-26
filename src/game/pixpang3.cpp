@@ -14,6 +14,7 @@
 
 // pixpang.prg:2309  inicio()
 fx::Task Inicio::run() {
+    partida_empieza();  // (online) a game starts (on its first level; later ones do nothing)
     p1_puntos += p1_bonus;
     p1_bonus = 0;
     p2_puntos += p2_bonus;
@@ -938,6 +939,7 @@ fx::Task Readyando::run() {
 fx::Task Titulo::run() {
     [[maybe_unused]] int tamanio = 0;
     int tiempo = 0;
+    partida_termina();  // (online) back to the title: the game under way, if any, is over
     i = 0;
     while (i < 400) {
         id_bolas[i] = 0;

@@ -47,6 +47,9 @@ struct Event {
     uint8_t kind = 0;
     std::vector<uint8_t> data;
 };
+// Event kinds, by the module that adds them.
+inline constexpr uint8_t kEventGames = 1, kEventSession = 2;  // engine/net.hpp
+inline constexpr uint8_t kEventReplays = 3;                   // engine/replay.hpp
 
 // Starts a new journal (frame 0 comes next).
 void begin(Boot boot);

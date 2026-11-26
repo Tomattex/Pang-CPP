@@ -124,6 +124,25 @@ mientras juega en la partida de otro.
 
 Solo se conectan dos ejecutables compilados del mismo commit y con los mismos datos del juego.
 
+### Repeticiones
+
+Al terminar cualquier partida (online o no), al volver al título aparece **¿Guardar la
+repetición? (S) Sí (N) No**. Es una pregunta de esa máquina: el juego no la ve, ni las teclas
+que la contestan, y en una partida online cada uno contesta la suya; si nadie contesta se va
+sola a los 30 segundos o al empezar otra partida. Las guardadas van a `rec/` (la carpeta que el
+original creaba y nunca usó), unos 40 KB por partida corta.
+
+En la pantalla **Online**, con izquierda y derecha se pasa a la sección **Repeticiones**: Intro
+para verla, Supr dos veces para borrarla. Mientras se ve, Esc sale y mantener la flecha derecha
+la pasa más rápido. Al terminar se vuelve a esa misma pantalla.
+
+Una repetición es el diario de la partida desde que arrancó el juego, más el frame en que empezó
+la partida: verla re-ejecuta todo desde el principio (lo anterior a la partida a toda velocidad,
+sin verse ni oírse) y verifica la huella del estado en cada medio segundo; si otra versión del
+juego la hace divergir, se corta con un aviso. Ver una reinicia el juego en el lugar (no se
+cierra), y al terminar arranca una corrida nueva que va directo a la pantalla Online
+(`--online=<sección>` en su línea de comandos).
+
 ### El servidor de partidas
 
 `pixpang-server` (`src/tools/server.cpp`) guarda la lista de partidas abiertas y hace de puente

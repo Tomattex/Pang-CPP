@@ -20,6 +20,7 @@
 #include "engine/net.hpp"
 #include "engine/process.hpp"
 #include "engine/render.hpp"
+#include "engine/replay.hpp"
 #include "engine/text.hpp"
 
 namespace fx {
@@ -213,6 +214,21 @@ std::string shot_name(const std::string& path, int frame) {
     return path.substr(0, hash) + num + path.substr(hash + 1);
 }
 
+// --shot: frames shown so far (replays included) and the ones to save.
+std::string g_shot_path;
+std::vector<int> g_shot_frames{30};
+int g_frames_shown = 0;
+
+// One more frame is about to be shown: saves it when --shot asks for it.
+// False once an automated run is over.
+bool next_shown_frame() {
+    ++g_frames_shown;
+    if (g_shot_path.empty()) return true;
+    if (std::binary_search(g_shot_frames.begin(), g_shot_frames.end(), g_frames_shown))
+        render::request_screenshot(shot_name(g_shot_path, g_frames_shown));
+    return g_frames_shown <= g_shot_frames.back();
+}
+
 }  // namespace
 
 // --- Video / timing ------------------------------------------------------------------
@@ -220,8 +236,9 @@ std::string shot_name(const std::string& path, int frame) {
 void set_mode(int width, int height, int /*depth*/) {
     if (width != render::width() || height != render::height())
         SDL_SetRenderLogicalPresentation(render::renderer(), width, height, SDL_LOGICAL_PRESENTATION_LETTERBOX);
-    // In someone else's game the options are theirs, but the window is this machine's.
-    render::set_fullscreen(net::own_fullscreen().value_or(full_screen));
+    // In someone else's game the options are theirs, but the window is this
+    // machine's (and a replay's run never changes it).
+    if (!replay::watching()) render::set_fullscreen(net::own_fullscreen().value_or(full_screen));
 }
 
 void set_mode(int mode) { set_mode(mode / 10000, mode % 10000); }
@@ -378,6 +395,25 @@ void start_run(journal::Boot boot, bool write_saved_data) {
     g_game_ms = 0;
     g_timer_carry = 0;
     journal::begin(std::move(boot));
+    replay::new_run();
+}
+
+// A run of this machine's own starting now.
+journal::Boot own_boot(uint32_t seed, std::vector<std::string> args) {
+    journal::Boot boot;
+    boot.seed = seed;
+    boot.epoch = std::time(nullptr);
+    boot.utc_offset = utc_offset_now();
+    boot.argv = std::move(args);
+    boot.saved = collect_saved_data();
+    return boot;
+}
+
+// A journal event, at its frame: it takes effect and goes into this run's journal.
+void apply_event(const journal::Event& e) {
+    net::apply_event(e);
+    replay::apply_event(e);
+    journal::add_event(e.kind, e.data);
 }
 
 // The engine and the game as the program started (the window and the audio
@@ -437,9 +473,7 @@ void catch_up(net::Catchup& c) {
         const journal::Step& step = c.journal.runs[r].step;
         for (uint32_t n = 0; n < c.journal.runs[r].count && ok; ++n) {
             for (; next_event < c.journal.events.size() && c.journal.events[next_event].frame <= g_frame; ++next_event) {
-                const journal::Event& e = c.journal.events[next_event];
-                net::apply_event(e);
-                journal::add_event(e.kind, e.data);
+                apply_event(c.journal.events[next_event]);
             }
             input::apply(step.first);
             input::set_second(step.second);
@@ -471,13 +505,100 @@ void catch_up(net::Catchup& c) {
     if (ok) net::begin(g_frame);
 }
 
+// Watching a replay: the run starts over from the replay's start and runs its
+// journal, the part before its game at full speed, unseen and silent, and then
+// the game at its pace, until it ends or the player leaves (Esc). Then a new
+// run of this machine's own starts, with the replay's `back_arg` on its
+// command line. Holding the right arrow plays it faster.
+void watch(replay::Watch& w, const std::vector<std::string>& program_args) {
+    reset_engine();
+    net::begin_replay();
+    replay::begin_watch(w);
+    start_run(std::move(w.journal.boot), false);  // whatever it saves stays in memory
+    audio::set_silent(true);
+    g_boot();
+    bool quit = false, stop = false, shown = false;
+    uint64_t progress_at = 0, next_frame = 0;
+    int jump = 0;
+    size_t next_event = 0;
+    for (size_t r = 0; r < w.journal.runs.size() && !stop; ++r) {
+        const journal::Step& step = w.journal.runs[r].step;
+        for (uint32_t n = 0; n < w.journal.runs[r].count && !stop; ++n) {
+            for (; next_event < w.journal.events.size() && w.journal.events[next_event].frame <= g_frame; ++next_event)
+                apply_event(w.journal.events[next_event]);
+            input::apply(step.first);
+            input::set_second(step.second);
+            scheduler().run_frame();
+            // The replayed game may end the program: that only ends the replay.
+            if (g_exit_requested || scheduler().empty()) stop = true;
+            g_exit_requested = false;
+            if (g_frame % journal::kHashEvery == 0) {
+                const uint64_t h = state_hash();
+                journal::add_hash(g_frame, h);
+                const size_t i = static_cast<size_t>(g_frame / journal::kHashEvery);
+                if (i < w.journal.hashes.size() && w.journal.hashes[i] != h) {
+                    replay::mismatch();
+                    stop = true;
+                }
+            }
+            end_frame(step);
+
+            SDL_Event e;
+            while (SDL_PollEvent(&e)) {
+                if (e.type == SDL_EVENT_QUIT) quit = stop = true;
+                if (e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE) stop = true;
+                input::handle_event(e);
+            }
+            if (g_frame < w.start) {
+                if (SDL_GetTicks() - progress_at >= 100) {
+                    replay::loading(g_frame, w.start);
+                    progress_at = SDL_GetTicks();
+                }
+                continue;
+            }
+            if (!shown) {
+                shown = true;
+                audio::set_silent(false);
+                next_frame = SDL_GetTicks();
+            }
+            if (!next_shown_frame()) quit = stop = true;
+            int key_count = 0;
+            const bool* keys = SDL_GetKeyboardState(&key_count);
+            const bool fast = keys && SDL_SCANCODE_RIGHT < key_count && keys[SDL_SCANCODE_RIGHT];
+            // At the game's pace (gr_wait_frame()), or four times as fast. A
+            // frame behind time is not drawn (up to the game's frame skip).
+            const uint64_t now = SDL_GetTicks();
+            if (now < next_frame) SDL_Delay(static_cast<Uint32>(next_frame - now));
+            else if (now > next_frame + 250) next_frame = now;  // far behind: no catching up
+            next_frame += fast ? std::max(1, g_frame_ms / 4) : g_frame_ms;
+            if (SDL_GetTicks() > next_frame && jump < g_max_jump) {
+                ++jump;
+            } else {
+                jump = 0;
+                render::draw_frame();
+            }
+        }
+    }
+    input::set_second(InputFrame{});
+    audio::set_silent(false);
+    replay::end_watch();
+    net::end_replay();
+
+    // This machine's own run again, new, back on the screen it was on.
+    reset_engine();
+    std::vector<std::string> args = program_args;
+    if (!w.back_arg.empty()) args.push_back(w.back_arg);
+    start_run(own_boot(static_cast<uint32_t>(std::time(nullptr)), std::move(args)), true);
+    g_exit_requested = quit;
+    if (!quit) g_boot();
+}
+
 }  // namespace
 
 int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
     argv.assign(args, args + argc);
     net::take_args(argv);
-    std::string shot_path;
-    std::vector<int> shot_frames{30};
+    const std::vector<std::string> program_args = argv;
     bool fast = false, paced = false;
     std::vector<ScriptedKey> scripted;
     std::vector<ScriptedMouse> scripted_mouse;
@@ -485,8 +606,8 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
     uint32_t seed = static_cast<uint32_t>(std::time(nullptr));
     for (size_t i = 1; i < argv.size(); ++i) {
         const bool has_value = i + 1 < argv.size();
-        if (argv[i] == "--shot" && has_value) shot_path = argv[i + 1];
-        if (argv[i] == "--frames" && has_value) shot_frames = parse_frames(argv[i + 1]);
+        if (argv[i] == "--shot" && has_value) g_shot_path = argv[i + 1];
+        if (argv[i] == "--frames" && has_value) g_shot_frames = parse_frames(argv[i + 1]);
         if (argv[i] == "--keys" && has_value) scripted = parse_keys(argv[i + 1]);
         if (argv[i] == "--mouse" && has_value) scripted_mouse = parse_mouse(argv[i + 1]);
         if (argv[i] == "--seed" && has_value) seed = static_cast<uint32_t>(atoi(argv[i + 1]));
@@ -498,7 +619,7 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
         }
     }
 
-    g_automated = !shot_path.empty();
+    g_automated = !g_shot_path.empty();
     g_boot = boot;
     g_reset_game = options.reset_game;
     install_crash_handler(show_fatal);
@@ -518,27 +639,19 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
             exit("No se encontraron los datos del juego (" + options.data_marker + ")", 1);
         if (!g_exit_requested) {
             // Everything the run depends on, from the start (see journal.hpp).
-            journal::Boot start;
-            start.seed = seed;
-            start.epoch = std::time(nullptr);
-            start.utc_offset = utc_offset_now();
-            start.argv = argv;
-            start.saved = collect_saved_data();
-            start_run(std::move(start), true);
+            start_run(own_boot(seed, argv), true);
             boot();
             net::start_from_args();
         }
 
         uint64_t last_frame_ticks = SDL_GetTicks();
         int scripted_buttons = 0;
-        int drawn = 0, frames = 0;
+        int drawn = 0;
         uint64_t fps_window_start = last_frame_ticks;
         g_next_frame_ticks = last_frame_ticks + g_frame_ms;
         while (!g_exit_requested && !scheduler().empty()) {
-            ++frames;
-            if (!shot_path.empty() && std::binary_search(shot_frames.begin(), shot_frames.end(), frames))
-                render::request_screenshot(shot_name(shot_path, frames));
-            if (!shot_path.empty() && frames > shot_frames.back()) break;
+            if (!next_shown_frame()) break;
+            const int frames = g_frames_shown;
 
             // Joining someone's game: catch up with it first.
             if (std::optional<net::Catchup> c = net::poll()) {
@@ -546,6 +659,14 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
                 last_frame_ticks = SDL_GetTicks();
                 g_next_frame_ticks = last_frame_ticks + g_frame_ms;
                 if (g_exit_requested) break;
+            }
+            // A replay to watch (this machine's run starts over afterwards).
+            if (std::optional<replay::Watch> w = replay::poll()) {
+                watch(*w, program_args);
+                last_frame_ticks = SDL_GetTicks();
+                g_next_frame_ticks = last_frame_ticks + g_frame_ms;
+                if (g_exit_requested) break;
+                continue;
             }
 
             // This machine's input for the frame. Like Fénix, key() sees the
@@ -572,6 +693,7 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
                 scripted_buttons = press ? m.buttons : 0;
             }
             local.mouse_buttons |= static_cast<uint8_t>(scripted_buttons);
+            replay::filter_input(local);
 
             // Online, both players' input for this frame (waits for the other side).
             InputFrame first = local, second;

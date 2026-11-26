@@ -78,8 +78,8 @@ void cancel();
 enum class Status { Idle, Waiting, Connecting, Failed, Active };
 Status status();
 
-// What the online screens say. The game supplies the words (in the player's
-// language) and the look (its font and title picture).
+// What the online screens say. The game supplies the words, in the player's
+// language (the look is engine/overlay.hpp's).
 enum class Text {
     YourAddress,     // %s = addresses
     Listed,          // %s = nickname, %s = room code
@@ -98,12 +98,8 @@ enum class Text {
     ErrorLost,
     Desync,
 };
-struct Look {
-    std::string font, palette_font, background;  // Fénix paths
-    // `language` "" means the game's current one.
-    std::string (*text)(Text id, const std::string& language) = nullptr;
-};
-void set_look(Look look);
+// `language` "" means the game's current one.
+void set_words(std::string (*text)(Text id, const std::string& language));
 
 // --- Engine side --------------------------------------------------------------------
 
@@ -127,6 +123,17 @@ void catch_up_failed();  // the replayed game did not match the host's
 // A journal event of this module's, replayed at its frame.
 void apply_event(const journal::Event& e);
 void begin(int frame);   // caught up: the session runs from `frame`
+
+// Watching a replay (engine/replay.hpp) is like catching up: the game's calls
+// come from someone's past, and what it sees of sessions and lists is what the
+// journal says. Afterwards this machine's own run starts anew, with no
+// session and no list.
+void begin_replay();
+void end_replay();
+
+// Which build of the game this is: online play only connects the same one,
+// and replays note it.
+const char* build_id();
 
 // A session is running. While catching up these answer what the host's game
 // saw at that frame (its sessions with other players included).

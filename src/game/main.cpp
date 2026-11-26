@@ -122,7 +122,11 @@ fx::Task Main::run() {
 
     spawn<Carga_sonidos>();
     set_fps(efepeese, 9);
+    // (online) back from watching a replay: no logos, straight to the title,
+    // which goes on to the Online screen.
+    lee_args_online();
     if (ops.op_lang == -1) id_lang = spawn<Elige_lenguaje>();
+    else if (volver_online) spawn<Titulo>();
     else spawn<Logos>();
 }
 

@@ -46,6 +46,13 @@ fx::Task Int3titulo::run() {
     // texto_intro(TEXTOS[35],1);
     //	int3titulo2();
     size = 0;
+    // (online) back from watching a replay: the menus' background without
+    // the title screen, then the Online screen.
+    if (volver_online) {
+        size = 100;
+        z = -512;
+    }
+    if (!volver_online) {
     co_await frame(2000);
     /*	if(ops.op_sombras) alpha=55;
             from size=0 to 100 step 1; alpha+=2; frame; end
@@ -73,6 +80,7 @@ fx::Task Int3titulo::run() {
         }
         co_await frame();
     }
+    }  // (online) if (!volver_online)
     timer[0] = 0;
     // while(timer[0]<300) frame; end
     spawn<Int3titulo2>();
@@ -81,6 +89,14 @@ fx::Task Int3titulo::run() {
     delete_text(all_text);
     let_me_alone();
     while (key(_enter)) co_await frame();
+    if (volver_online) {
+        volver_online = 0;
+        if (odd(ops.op_sombras)) retraso = 200;
+        else retraso = 6000;
+        spawn<Musica>(5);
+        spawn<Int3unirse>();
+        co_return;
+    }
     if (odd(primerapartida)) {
         spawn<Int3_tutorial>();
         co_return;

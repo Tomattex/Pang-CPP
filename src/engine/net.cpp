@@ -8,12 +8,9 @@
 #include <map>
 #include <memory>
 
-#include "stb_image.h"
-
 #include "engine/bytes.hpp"
 #include "engine/files.hpp"
-#include "engine/font.hpp"
-#include "engine/graphics.hpp"
+#include "engine/overlay.hpp"
 #include "engine/render.hpp"
 #include "engine/socket.hpp"
 
@@ -33,7 +30,6 @@ constexpr uint64_t kConnectMs = 8000;    // how long a guest keeps trying to con
 constexpr uint64_t kHandshakeMs = 15000;
 constexpr int kFrameMs = 16;             // the game's frame (set_fps(60))
 constexpr int kPings = 5;                // the first one does not count
-constexpr uint64_t kNoticeMs = 6000;     // how long the "session ended" notice stays
 
 enum Msg : uint8_t { Hello = 1, Reject, Ping, Pong, Session, Progress, Input, Hash, Bye };
 enum RejectReason : uint8_t { BadVersion = 1, BadData = 2 };
@@ -73,12 +69,12 @@ bool is_room_code(const std::string& s) {
 
 // --- Look ------------------------------------------------------------------------------------
 
-Look g_look;
+std::string (*g_words)(Text, const std::string&) = nullptr;
 Me g_me;
 bool g_joined = false;  // this machine joined someone's game: its own language and window apply
 
 std::string text(Text id, const std::string& a = {}, const std::string& b = {}) {
-    std::string s = g_look.text ? g_look.text(id, g_joined ? g_me.language : std::string()) : std::string();
+    std::string s = g_words ? g_words(id, g_joined ? g_me.language : std::string()) : std::string();
     size_t at = 0;
     for (const std::string* arg : {&a, &b}) {
         at = s.find("%s", at);
@@ -108,101 +104,6 @@ uint64_t data_hash() {
     return h;
 }
 
-// The lines the online screens show, and the notice once a session ends.
-class Screen {
-public:
-    void load() {
-        if (font_) return;
-        if (!g_look.font.empty()) {
-            uint32_t palette[256];
-            const bool has_palette = [&] {
-                if (g_look.palette_font.empty()) return false;
-                auto pal = read_maybe_gzip(resolve(g_look.palette_font));
-                return pal && Font::read_palette(*pal, palette);
-            }();
-            if (auto data = read_maybe_gzip(resolve(g_look.font)))
-                font_ = Font::load_fnt(*data, has_palette ? palette : nullptr);
-        }
-        if (!font_) font_ = Font::system();
-        if (!g_look.background.empty()) {
-            if (auto data = read_file(resolve(g_look.background))) {
-                int w = 0, h = 0, comp = 0;
-                if (stbi_uc* px = stbi_load_from_memory(data->data(), static_cast<int>(data->size()), &w, &h, &comp, 4)) {
-                    background_ = std::make_unique<Map>(w, h);
-                    for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
-                        background_->pixels()[i] =
-                            image_to_fenix_pixel(px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3]);
-                    background_->mark_dirty();
-                    stbi_image_free(px);
-                }
-            }
-        }
-    }
-
-    // Centred lines from `y` down, over whatever is on screen.
-    void lines(const std::vector<std::string>& lines, int y) {
-        load();
-        SDL_Renderer* r = render::renderer();
-        for (const std::string& line : lines) {
-            if (!line.empty()) {
-                const int w = font_->text_width(line);
-                font_->draw(r, line, float(render::width() / 2 - w / 2), float(y), 0xffffffffu);
-            }
-            y += 36;
-        }
-    }
-
-    // A whole screen of its own (while catching up, when the game is not drawn).
-    void page(const std::vector<std::string>& text) {
-        load();
-        SDL_Renderer* r = render::renderer();
-        SDL_SetRenderClipRect(r, nullptr);
-        SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
-        SDL_RenderClear(r);
-        if (background_) render::draw_map(*background_, render::width() / 2, render::height() / 2, 0, 100, 100, 0, 60, 0);
-        lines(text, 260 - static_cast<int>(text.size()) * 18);
-        SDL_RenderPresent(r);
-    }
-
-    // The round trip to the other player, small in the top right corner.
-    void ping(int ms) {
-        if (!small_) small_ = Font::system();
-        SDL_Renderer* r = render::renderer();
-        SDL_SetRenderClipRect(r, nullptr);
-        const std::string text = "Ping " + std::to_string(ms) + " ms";
-        const float x = float(render::width() - 6 - small_->text_width(text)), y = 5;
-        for (int dy = -1; dy <= 1; ++dy)
-            for (int dx = -1; dx <= 1; ++dx)
-                if (dx || dy) small_->draw(r, text, x + dx, y + dy, 0xff000000u);
-        small_->draw(r, text, x, y, ms > 250 ? 0xffff5050u : ms > 150 ? 0xffffe040u : 0xffffffffu);
-    }
-
-    // A band across the top of the game's frame with `text` in it.
-    void notice(const std::string& text, float opacity) {
-        load();
-        SDL_Renderer* r = render::renderer();
-        const int w = font_->text_width(text);
-        const SDL_FRect band{0, 8, float(render::width()), 48};
-        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_BLEND);
-        SDL_SetRenderDrawColor(r, 0, 0, 0, static_cast<Uint8>(170 * opacity));
-        SDL_RenderFillRect(r, &band);
-        font_->draw(r, text, float(render::width() / 2 - w / 2), 14, (static_cast<uint32_t>(255 * opacity) << 24) | 0xffffff);
-    }
-
-private:
-    std::unique_ptr<Font> font_, small_;
-    std::unique_ptr<Map> background_;
-};
-Screen g_screen;
-
-std::string g_notice;
-uint64_t g_notice_until = 0;
-
-void show_notice(const std::string& what) {
-    g_notice = what;
-    g_notice_until = now_ms() + kNoticeMs;
-}
-
 // --- Session ---------------------------------------------------------------------------------
 
 // The lockstep, once both machines are at the same frame.
@@ -227,7 +128,7 @@ bool g_replaying = false;  // catching up: the game's calls come from the host's
 // player_name(). Every change goes into the journal, so a machine catching up
 // sees, frame by frame, the sessions the host had back then (with other
 // players), not its own.
-constexpr uint8_t kEventSession = 2;
+using journal::kEventSession;
 struct View {
     bool active = false, host = false;
     int guest_control = 0;
@@ -260,7 +161,7 @@ void end_session(End why) {
         for (int i = 0; i < 20 && g.link.has_pending_output() && g.link.pump(); ++i) SDL_Delay(5);
     }
     g.link.reset();
-    if (why != End::Quit) show_notice(text(why == End::Desync ? Text::Desync : Text::ErrorLost));
+    if (why != End::Quit) overlay::notice(text(why == End::Desync ? Text::Desync : Text::ErrorLost));
     g.active = false;
     journal_session();
     g.mine.clear(), g.theirs.clear(), g.my_hashes.clear(), g.their_hashes.clear();
@@ -634,13 +535,11 @@ void draw_overlay() {
             case Setup::Step::Off: break;
         }
     }
-    if (!lines.empty()) g_screen.lines(lines, g_status_y);
-    if (g.active && g.ping_ms >= 0 && !(g.host && g.peer_done >= 0)) g_screen.ping(g.ping_ms);
-
-    const uint64_t now = now_ms();
-    if (!g_notice.empty() && now < g_notice_until) {
-        const uint64_t left = g_notice_until - now;
-        g_screen.notice(g_notice, left < 1000 ? left / 1000.0f : 1.0f);
+    if (!lines.empty()) overlay::lines(lines, g_status_y);
+    // The round trip to the other player, small in the top right corner.
+    if (g.active && g.ping_ms >= 0 && !(g.host && g.peer_done >= 0)) {
+        const int ms = g.ping_ms;
+        overlay::corner("Ping " + std::to_string(ms) + " ms", ms > 250 ? 0xffff5050u : ms > 150 ? 0xffffe040u : 0xffffffffu);
     }
 }
 
@@ -659,7 +558,7 @@ bool g_list_unreachable = false;  // refresh_games() had no server to ask
 ListStatus g_list_status = ListStatus::Idle;
 std::vector<Game> g_games;
 
-constexpr uint8_t kEventGames = 1;
+using journal::kEventGames;
 
 std::vector<uint8_t> encode_games(ListStatus status, const std::vector<Game>& games) {
     Writer w;
@@ -745,6 +644,14 @@ void list_step() {
         }
     }
     if (!alive) give_up();
+}
+
+// The list, as a run starts: none, and nothing on its way.
+void forget_games() {
+    g_list.reset();
+    g_list_unreachable = false;
+    g_list_status = ListStatus::Idle;
+    g_games.clear();
 }
 
 }  // namespace
@@ -833,9 +740,11 @@ const std::string& player_name(int player) { return (g_replaying ? g_view.names 
 
 void set_status_place(int y) { g_status_y = y; }
 
-void set_look(Look look) {
-    g_look = std::move(look);
-    render::set_overlay(draw_overlay);
+void set_words(std::string (*words)(Text, const std::string&)) {
+    g_words = words;
+    static bool added = false;
+    if (!added) overlay::add_layer(draw_overlay);
+    added = true;
 }
 
 // --- Engine side ---------------------------------------------------------------------------------
@@ -891,10 +800,7 @@ std::optional<Catchup> poll() {
         g_view = View{};  // the host's game starts with no session
         g_joined = true;
         // The host's game starts with no list: its own events bring it.
-        g_list.reset();
-        g_list_unreachable = false;
-        g_list_status = ListStatus::Idle;
-        g_games.clear();
+        forget_games();
         g_catch_up_started = now_ms();
         Catchup c = std::move(*s->catchup);
         s->catchup.reset();
@@ -920,7 +826,7 @@ bool catching_up(int done, int total, bool& quit) {
     std::vector<uint8_t> payload;
     while (!bye && s->link.next_message(type, payload)) handle_message(type, payload, bye);
     if (!alive || bye) {
-        show_notice(text(Text::ErrorLost));
+        overlay::notice(text(Text::ErrorLost));
         s = std::make_unique<Setup>();
         g_replaying = false;
         g.theirs.clear();
@@ -930,7 +836,7 @@ bool catching_up(int done, int total, bool& quit) {
     w.num(static_cast<uint32_t>(done)).num(static_cast<uint32_t>(total));
     s->link.send(Progress, w.v);
     s->link.flush();
-    g_screen.page({text(Text::Joining, s->peer_nick, percent(done, total))});
+    overlay::page({text(Text::Joining, s->peer_nick, percent(done, total))});
     return true;
 }
 
@@ -944,7 +850,7 @@ void catch_up_failed() {
         s->link.send(Bye, {static_cast<uint8_t>(End::Desync)});
         s->link.flush();
     }
-    show_notice(text(Text::Desync));
+    overlay::notice(text(Text::Desync));
     log_line("catch-up did not match the host's game");
     s = std::make_unique<Setup>();
     g_replaying = false;
@@ -971,6 +877,23 @@ void begin(int frame) {
     log_line("guest: caught up in %llu ms, playing from frame %d",
              static_cast<unsigned long long>(now_ms() - g_catch_up_started), frame);
 }
+
+void begin_replay() {
+    end_session(End::Quit);
+    s = std::make_unique<Setup>();
+    g_replaying = true;
+    g_view = View{};
+    forget_games();
+}
+
+void end_replay() {
+    g_replaying = false;
+    g_view = View{};
+    g_joined = false;  // the new run is this machine's own, with its own options
+    forget_games();
+}
+
+const char* build_id() { return PIXPANG_BUILD_ID; }
 
 bool active() { return g_replaying ? g_view.active : g.active; }
 bool is_host() { return g_replaying ? g_view.host : g.host; }
@@ -1050,7 +973,6 @@ void shutdown() {
     end_session(End::Quit);
     s = std::make_unique<Setup>();
     g_list.reset();
-    render::set_overlay(nullptr);
     if (g_log) std::fclose(g_log);
     g_log = nullptr;
 }

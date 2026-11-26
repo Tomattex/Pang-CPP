@@ -894,6 +894,7 @@ fx::Task Modo_safari::run() {
     if (ops.p1_personaje == 6) file = load_fpg("./fpg/chars6.fpg");
     if (ops.p1_personaje == 7) file = load_fpg("./fpg/chars7.fpg");
     modo_juego = 3;
+    partida_empieza();  // (online) a game starts
     jefe = 0;
     bolas = 0;
     delete_text(all_text);

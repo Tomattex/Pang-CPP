@@ -9,6 +9,11 @@
 //    games open on the game server (tools/server.cpp) and can join by address
 //    too (Int3unirse). This machine then catches up with the host's game and
 //    plays it as player 2. Players choose a nickname there (online.cfg).
+//  - Replays (engine/replay.hpp): every game is marked from its first level
+//    to the return to the title, where the player is asked whether to keep
+//    it. The Online screen's Repeticiones section lists them; watching one
+//    starts the run over and, afterwards, the new run comes straight back to
+//    that screen (--online=<section> on its command line).
 #include <cstdint>
 #include <string>
 
@@ -20,6 +25,21 @@
 // p2_control at 3 meanwhile). Not saved in opciones.dat, which the original
 // game reads too.
 inline uint8_t p2_online = 0;
+
+// The Online screen's sections, and the one it opens on.
+inline constexpr int kSeccionPartidas = 0, kSeccionRepeticiones = 1, kSecciones = 2;
+inline int seccion_online = kSeccionPartidas;
+// The run started with --online=<section> (back from watching a replay): the
+// title goes straight to the Online screen.
+inline uint8_t volver_online = 0;
+
+// Reads --online=<section> from the command line (Main).
+void lee_args_online();
+
+// A game starts (Inicio, on every level, and Modo_safari) or is over (the
+// return to the title): replays mark it.
+void partida_empieza();
+void partida_termina();
 
 // The "online" control picture (file 0), put together from the menu's own:
 // the helper's computer and the pointer's arrow.
@@ -53,7 +73,20 @@ struct Int3_cuadroonline : Proc {
     fx::Task run() override;
 };
 
-// Joining someone's game: the list of open games.
+// The Online screen: open games, nickname and joining by address; saved
+// replays.
 struct Int3unirse : Proc {
+    fx::Task run() override;
+};
+
+// One of the Online screen's section names, bright when it is the one shown.
+// Lives as long as the screen `pantalla`.
+struct Int3pestana : Proc {
+    int seccion, pantalla;
+    std::string nombre;
+    Int3pestana(int x_, int seccion_, std::string nombre_, int pantalla_)
+        : seccion(seccion_), pantalla(pantalla_), nombre(std::move(nombre_)) {
+        x = x_;
+    }
     fx::Task run() override;
 };
