@@ -10,6 +10,7 @@
 
 #include "stb_image.h"
 
+#include "engine/bytes.hpp"
 #include "engine/files.hpp"
 #include "engine/font.hpp"
 #include "engine/graphics.hpp"
@@ -50,77 +51,6 @@ void log_line(const char* fmt, auto... args) {
     std::fputc('\n', g_log);
     std::fflush(g_log);
 }
-
-// --- Serialization ---------------------------------------------------------------------------
-
-struct Writer {
-    std::vector<uint8_t> v;
-    template <class T>
-    Writer& num(T x) {
-        for (size_t i = 0; i < sizeof(T); ++i) v.push_back(static_cast<uint8_t>(static_cast<uint64_t>(x) >> (8 * i)));
-        return *this;
-    }
-    Writer& str(const std::string& s) {
-        num<uint32_t>(static_cast<uint32_t>(s.size()));
-        v.insert(v.end(), s.begin(), s.end());
-        return *this;
-    }
-    Writer& bytes(const std::vector<uint8_t>& b) {
-        num<uint32_t>(static_cast<uint32_t>(b.size()));
-        v.insert(v.end(), b.begin(), b.end());
-        return *this;
-    }
-    Writer& frame(const InputFrame& f) {
-        v.insert(v.end(), f.keys.begin(), f.keys.end());
-        num(f.mouse_x).num(f.mouse_y).num(f.mouse_buttons).num(f.scan_code).num(f.ascii).num(f.joy_buttons);
-        return num(f.joy_x).num(f.joy_y);
-    }
-};
-
-struct Reader {
-    const std::vector<uint8_t>& v;
-    size_t pos = 0;
-    bool ok = true;
-    template <class T>
-    T num() {
-        if (pos + sizeof(T) > v.size()) {
-            ok = false;
-            return T{};
-        }
-        uint64_t x = 0;
-        for (size_t i = 0; i < sizeof(T); ++i) x |= static_cast<uint64_t>(v[pos + i]) << (8 * i);
-        pos += sizeof(T);
-        return static_cast<T>(x);
-    }
-    std::vector<uint8_t> bytes() {
-        const uint32_t n = num<uint32_t>();
-        if (!ok || pos + n > v.size()) {
-            ok = false;
-            return {};
-        }
-        std::vector<uint8_t> out(v.begin() + pos, v.begin() + pos + n);
-        pos += n;
-        return out;
-    }
-    std::string str() {
-        const std::vector<uint8_t> b = bytes();
-        return std::string(b.begin(), b.end());
-    }
-    InputFrame frame() {
-        InputFrame f;
-        if (pos + f.keys.size() > v.size()) {
-            ok = false;
-            return f;
-        }
-        std::copy_n(v.begin() + pos, f.keys.size(), f.keys.begin());
-        pos += f.keys.size();
-        f.mouse_x = num<int16_t>(), f.mouse_y = num<int16_t>();
-        f.mouse_buttons = num<uint8_t>(), f.scan_code = num<uint8_t>(), f.ascii = num<uint8_t>();
-        f.joy_buttons = num<uint8_t>();
-        f.joy_x = num<int16_t>(), f.joy_y = num<int16_t>();
-        return f;
-    }
-};
 
 // "name[:port]"
 void split_address(const std::string& text, std::string& host, uint16_t& port, uint16_t fallback) {
@@ -508,22 +438,10 @@ void start_session() {
     const int one_way = static_cast<int>(rtt / 2);
     const int delay = std::clamp((one_way + kFrameMs - 1) / kFrameMs + 1, 2, 12);
     const int start = journal::frames();
-    const journal::Boot& boot = journal::boot();
     Writer w;
     w.num(static_cast<uint32_t>(start)).num(static_cast<uint8_t>(delay)).num(static_cast<uint8_t>(s->guest_control));
     w.str(clean_nick(s->listing.nick));
-    w.num(boot.seed).num(boot.epoch).num(boot.utc_offset);
-    w.num(static_cast<uint32_t>(boot.argv.size()));
-    for (const std::string& a : boot.argv) w.str(a);
-    w.num(static_cast<uint32_t>(boot.saved.size()));
-    for (const SavedFile& f : boot.saved) w.str(f.path).bytes(f.data);
-    w.num(static_cast<uint32_t>(journal::runs().size()));
-    for (const journal::Run& run : journal::runs())
-        w.frame(run.step.first).frame(run.step.second).num(run.step.elapsed).num(run.count);
-    w.num(static_cast<uint32_t>(journal::hashes().size()));
-    for (uint64_t h : journal::hashes()) w.num(h);
-    w.num(static_cast<uint32_t>(journal::events().size()));
-    for (const journal::Event& e : journal::events()) w.num(static_cast<uint32_t>(e.frame)).num(e.kind).bytes(e.data);
+    journal::write(w, journal::snapshot());
     s->link.send(Session, w.v);
     log_line("host: rtt %llu ms, delay %d frames, start at frame %d, %zu bytes", static_cast<unsigned long long>(rtt),
              delay, start, w.v.size());
@@ -550,33 +468,7 @@ bool read_session(const std::vector<uint8_t>& payload) {
     s->delay = r.num<uint8_t>();
     s->guest_control = r.num<uint8_t>();
     s->peer_nick = clean_nick(r.str());
-    c.boot.seed = r.num<uint32_t>();
-    c.boot.epoch = r.num<int64_t>();
-    c.boot.utc_offset = r.num<int32_t>();
-    for (uint32_t i = 0, n = r.num<uint32_t>(); i < n && r.ok; ++i) c.boot.argv.push_back(r.str());
-    for (uint32_t i = 0, n = r.num<uint32_t>(); i < n && r.ok; ++i) {
-        SavedFile f;
-        f.path = r.str();
-        f.data = r.bytes();
-        c.boot.saved.push_back(std::move(f));
-    }
-    for (uint32_t i = 0, n = r.num<uint32_t>(); i < n && r.ok; ++i) {
-        journal::Run run;
-        run.step.first = r.frame();
-        run.step.second = r.frame();
-        run.step.elapsed = r.num<uint16_t>();
-        run.count = r.num<uint32_t>();
-        c.runs.push_back(run);
-    }
-    for (uint32_t i = 0, n = r.num<uint32_t>(); i < n && r.ok; ++i) c.hashes.push_back(r.num<uint64_t>());
-    for (uint32_t i = 0, n = r.num<uint32_t>(); i < n && r.ok; ++i) {
-        journal::Event e;
-        e.frame = static_cast<int>(r.num<uint32_t>());
-        e.kind = r.num<uint8_t>();
-        e.data = r.bytes();
-        c.events.push_back(std::move(e));
-    }
-    if (!r.ok) return false;
+    if (!journal::read(r, c.journal)) return false;
     log_line("guest: delay %d frames, catching up %d frames", s->delay, c.start);
     s->catchup = std::move(c);
     return true;

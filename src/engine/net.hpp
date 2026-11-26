@@ -113,10 +113,7 @@ void start_from_args();  // once the game is running
 
 // The host's game, which this machine has to catch up with.
 struct Catchup {
-    journal::Boot boot;
-    std::vector<journal::Run> runs;
-    std::vector<uint64_t> hashes;
-    std::vector<journal::Event> events;
+    journal::Snapshot journal;
     int start = 0;  // the frame both run together from (= the journal's length)
 };
 // Once per frame, before it runs: moves the connection along. Returns the

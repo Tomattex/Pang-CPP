@@ -427,17 +427,17 @@ void end_frame(const journal::Step& step) {
 // the same frame. Then the session runs.
 void catch_up(net::Catchup& c) {
     reset_engine();
-    start_run(std::move(c.boot), false);  // this machine's own saved data stays untouched
+    start_run(std::move(c.journal.boot), false);  // this machine's own saved data stays untouched
     audio::set_silent(true);
     g_boot();
     uint64_t shown = 0;
     bool ok = true;
     size_t next_event = 0;
-    for (size_t r = 0; r < c.runs.size() && ok; ++r) {
-        const journal::Step& step = c.runs[r].step;
-        for (uint32_t n = 0; n < c.runs[r].count && ok; ++n) {
-            for (; next_event < c.events.size() && c.events[next_event].frame <= g_frame; ++next_event) {
-                const journal::Event& e = c.events[next_event];
+    for (size_t r = 0; r < c.journal.runs.size() && ok; ++r) {
+        const journal::Step& step = c.journal.runs[r].step;
+        for (uint32_t n = 0; n < c.journal.runs[r].count && ok; ++n) {
+            for (; next_event < c.journal.events.size() && c.journal.events[next_event].frame <= g_frame; ++next_event) {
+                const journal::Event& e = c.journal.events[next_event];
                 net::apply_event(e);
                 journal::add_event(e.kind, e.data);
             }
@@ -449,7 +449,7 @@ void catch_up(net::Catchup& c) {
                 journal::add_hash(g_frame, h);
                 net::report_hash(g_frame, h);
                 const size_t i = static_cast<size_t>(g_frame / journal::kHashEvery);
-                if (i < c.hashes.size() && c.hashes[i] != h) {
+                if (i < c.journal.hashes.size() && c.journal.hashes[i] != h) {
                     net::catch_up_failed();
                     ok = false;
                     break;

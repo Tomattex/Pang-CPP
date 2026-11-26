@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "engine/bytes.hpp"
 #include "engine/files.hpp"
 #include "engine/input.hpp"
 
@@ -61,5 +62,18 @@ int frames();  // steps recorded so far
 const std::vector<Run>& runs();
 const std::vector<uint64_t>& hashes();  // hashes()[i]: frame i * kHashEvery
 const std::vector<Event>& events();
+
+// A whole journal, to send or keep: what a joining player catches up with, and
+// what a replay file holds.
+struct Snapshot {
+    Boot boot;
+    std::vector<Run> runs;
+    std::vector<uint64_t> hashes;
+    std::vector<Event> events;
+    int frames() const;  // steps in runs
+};
+Snapshot snapshot();  // the journal as it is now
+void write(Writer& w, const Snapshot& s);
+bool read(Reader& r, Snapshot& s);  // false if the bytes are cut short
 
 }  // namespace fx::journal
