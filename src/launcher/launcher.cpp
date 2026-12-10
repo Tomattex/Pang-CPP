@@ -1,12 +1,11 @@
 // The launcher: what a player opens to play PiX Pang (an addition of the port).
 //
 // One screen made of the game's own pieces: a level in progress (one of its
-// photos inside the wooden frame, the stone bar with Pix and Pux, balls that
-// bounce and split like the game's), the PIXPANG logo, panels like the main
-// menu's and rows like its options screen. From there the game starts where
-// the player wants (the menus, the Online screen or the replays), the full
-// screen, 16-bit colours and online nickname change without opening it, and
-// the port updates itself (update.hpp).
+// photos, darkened, inside the wooden frame, the stone bar with Pix and Pux,
+// balls that bounce and split like the game's), the PIXPANG logo, panels like
+// the main menu's and rows like its options screen. From there the game starts
+// where the player wants (the menus, the Online screen or the replays), and the
+// full screen, 16-bit colours and online nickname change without opening it.
 //
 // It runs on the port's runtime, like fxview, so it draws exactly like the game.
 #include <SDL3/SDL.h>
@@ -22,14 +21,8 @@
 
 #include "engine/fenix.hpp"
 #include "launcher/settings.hpp"
-#include "launcher/update.hpp"
-
-#ifndef PIXPANG_VERSION
-#define PIXPANG_VERSION "dev"
-#endif
 
 using namespace fx;
-namespace update = launcher::update;
 
 namespace {
 
@@ -41,28 +34,17 @@ struct Words {
     const char* lng;
     const char* nick;      // as on the game's Online screen
     const char* colors16;  // as on the game's options screen (game/video.cpp)
-    const char* checking;
-    const char* update;    // %s: the new version
-    const char* updating;  // %d: percent
-    const char* failed;
     const char* missing;   // %s: the game's file
 };
 
 const Words kWords[] = {
-    {"espanol", "Apodo: ", "Colores de 16 bits", "Buscando actualizaciones...", "Actualizar a la versión %s",
-     "Actualizando... %d%%", "No se pudo actualizar. Reintentar", "No se encontró %s"},
-    {"english", "Nickname: ", "16-bit colours", "Looking for updates...", "Update to version %s", "Updating... %d%%",
-     "The update failed. Try again", "%s was not found"},
-    {"catala", "Àlies: ", "Colors de 16 bits", "Cercant actualitzacions...", "Actualitzar a la versió %s",
-     "Actualitzant... %d%%", "No s'ha pogut actualitzar. Tornar-hi", "No s'ha trobat %s"},
-    {"galego", "Alcume: ", "Cores de 16 bits", "Buscando actualizacións...", "Actualizar á versión %s",
-     "Actualizando... %d%%", "Non se puido actualizar. Tentar de novo", "Non se atopou %s"},
-    {"portuguese", "Apelido: ", "Cores de 16 bits", "Procurando atualizações...", "Atualizar para a versão %s",
-     "Atualizando... %d%%", "Não foi possível atualizar. Tentar de novo", "%s não foi encontrado"},
-    {"italiano", "Soprannome: ", "Colori a 16 bit", "Ricerca aggiornamenti...", "Aggiorna alla versione %s",
-     "Aggiornamento... %d%%", "Aggiornamento non riuscito. Riprova", "%s non trovato"},
-    {"france", "Pseudo : ", "Couleurs 16 bits", "Recherche de mises à jour...", "Mettre à jour vers la version %s",
-     "Mise à jour... %d%%", "La mise à jour a échoué. Réessayer", "%s introuvable"},
+    {"espanol", "Apodo: ", "Colores de 16 bits", "No se encontró %s"},
+    {"english", "Nickname: ", "16-bit colours", "%s was not found"},
+    {"catala", "Àlies: ", "Colors de 16 bits", "No s'ha trobat %s"},
+    {"galego", "Alcume: ", "Cores de 16 bits", "Non se atopou %s"},
+    {"portuguese", "Apelido: ", "Cores de 16 bits", "%s não foi encontrado"},
+    {"italiano", "Soprannome: ", "Colori a 16 bit", "%s non trovato"},
+    {"france", "Pseudo : ", "Couleurs 16 bits", "%s introuvable"},
 };
 
 // The game's language; before the game ever chose one, the system's.
@@ -87,12 +69,6 @@ std::string fill_in(const char* pattern, const std::string& value) {
     return out;
 }
 
-std::string fill_in(const char* pattern, int value) {
-    char out[256];
-    std::snprintf(out, sizeof out, pattern, value);
-    return out;
-}
-
 // --- State -------------------------------------------------------------------------------
 
 constexpr int kPanelSize = 60;  // the menu's panels, smaller: three fit in a row
@@ -100,6 +76,7 @@ constexpr int kPanelY = 200;
 constexpr int kRowsY = 300, kRowStep = 40;  // the settings, like the options screen's rows
 constexpr int kRowsLeft = 170, kRowsRight = 630;
 constexpr int kFloor = 500;  // where the balls bounce, as in a level
+constexpr int kPhotoAlpha = 128;  // the photo over black: half as bright, so the menu stands out
 constexpr size_t kNickChars = 16;  // as on the game's Online screen
 
 int fnt1 = 0;                            // textos.fnt, the game's fnt1
@@ -115,7 +92,7 @@ bool clicked = false;    // left button or Enter, this frame only
 bool over_menu = false;  // on a panel, a row or a link: a click there is not for a ball
 bool editing = false;    // typing the nickname: the keys go there
 std::string typing;
-std::string message;  // shown in the stone bar for a while (a problem starting the game)
+std::string message;  // shown under the rows for a while (a problem starting the game)
 int message_frames = 0;
 int balls = 0;
 
@@ -334,10 +311,9 @@ int replays_panel() {
 
 // --- Processes -------------------------------------------------------------------------------
 
-// A row of settings, or a link: what it shows and what a click does.
+// A row of settings, or a link: where it is and what a click does.
 struct Row {
     int x0, y, x1;  // the cursor goes left of x0
-    std::function<bool()> enabled;
     std::function<void()> action;
 };
 std::vector<Row> rows;
@@ -346,7 +322,7 @@ std::vector<Row> rows;
 int row_at() {
     for (int i = 0; i < static_cast<int>(rows.size()); ++i) {
         const Row& r = rows[i];
-        if (r.enabled() && mouse.x >= r.x0 - 30 && mouse.x <= r.x1 && mouse.y >= r.y - 18 && mouse.y < r.y + 18)
+        if (mouse.x >= r.x0 - 30 && mouse.x <= r.x1 && mouse.y >= r.y - 18 && mouse.y < r.y + 18)
             return i;
     }
     return -1;
@@ -394,7 +370,7 @@ struct Panel : Process {
     }
     Task run() override {
         z = -1;
-        alpha = 200;  // the menu's panels start at 150, over its dark background
+        alpha = 150;
         size_x = 0;
         size_y = kPanelSize;
         for (; turn_in > 0; --turn_in) co_await frame();
@@ -478,6 +454,7 @@ struct Rows : Process {
         int blink = 0;
         for (;;) {
             ++blink;
+            if (message_frames > 0) --message_frames;
             if (editing) {
                 // Typing, like the game's Online screen.
                 if (scan_code == _backspace) typing = substr(typing, 0, -2);
@@ -599,7 +576,7 @@ struct PixJuegos : Process {
     Task run() override {
         graph = pixjuegos;
         x = 548;
-        y = 578;
+        y = 558;
         z = -5;
         size = 40;
         bool on = false;
@@ -618,45 +595,7 @@ struct PixJuegos : Process {
     }
 };
 
-// Starts the launcher again once an update is in place.
-struct Updater : Process {
-    Task run() override {
-        for (;;) {
-            if (update::state() == update::State::Installed) {
-                const std::string self = utf8(fs::path(fx::argv.empty() ? "" : fx::argv[0]).filename());
-                if (start(self.empty() ? "pixpang-launcher.exe" : self, {})) fx::exit();
-                co_return;
-            }
-            if (message_frames > 0) --message_frames;
-            co_await frame();
-        }
-    }
-};
-
-std::string status_text() {
-    if (message_frames > 0) return message;
-    switch (update::state()) {
-        case update::State::Checking: return words->checking;
-        case update::State::Available: return fill_in(words->update, update::latest());
-        case update::State::Downloading:
-        case update::State::Installed: return fill_in(words->updating, static_cast<int>(update::progress() * 100));
-        case update::State::Failed: return words->failed;
-        default: return "PiX Pang 2.0 - port " PIXPANG_VERSION;
-    }
-}
-
-bool update_clickable() {
-    return message_frames == 0 &&
-           (update::state() == update::State::Available || update::state() == update::State::Failed);
-}
-
 void boot() {
-    // --update-url <address>: another list of versions (to try a server).
-    std::string update_url;
-    for (size_t i = 1; i + 1 < fx::argv.size(); ++i)
-        if (fx::argv[i] == "--update-url") update_url = fx::argv[i + 1];
-    update::clean_up();
-    update::check(update_url);
     settings = launcher::load_settings();
     set_colors16(settings.colors16);
     words = &words_for(settings.language);
@@ -676,10 +615,10 @@ void boot() {
 
     // A level in progress: one of the game's photos in the wooden frame, and
     // the stone bar with Pix and Pux, where the game has them (Fondos_panic,
-    // Escenario).
+    // Escenario). The photo goes over black, half see-through.
     int photo = rand(1, 61);
     if (!file_exists("fondos/" + itoa(photo) + ".jpg")) photo = 1;
-    xput(0, load_image("fondos/" + itoa(photo) + ".jpg"), 400, 260, 0, 100, 0, 0);
+    xput(0, load_image("fondos/" + itoa(photo) + ".jpg"), 400, 260, 0, 100, B_ALPHA | (kPhotoAlpha << 8), 0);
     xput(0, 2, 400, 300, 0, 100, 0, 0);
     xput(0, 7, 400, 559, 0, 100, 0, 0);
 
@@ -692,7 +631,6 @@ void boot() {
     spawn<Panel>(Go::Replays, replays_panel(), 645, 12);
     spawn<PixJuegos>();
     spawn<Balls>();
-    spawn<Updater>();
     spawn<Cursor>();
 
     // The settings, like the rows of the game's options screen.
@@ -704,16 +642,14 @@ void boot() {
     write_value(fnt1, kRowsRight, kRowsY + kRowStep, 5, yes_no(settings.full_screen));
     write(fnt1, kRowsLeft, kRowsY + 2 * kRowStep, 3, words->colors16);
     write_value(fnt1, kRowsRight, kRowsY + 2 * kRowStep, 5, yes_no(settings.colors16));
-    const auto always = [] { return true; };
-    rows.push_back({kRowsLeft, kRowsY, kRowsRight, always, start_editing});
-    rows.push_back({kRowsLeft, kRowsY + kRowStep, kRowsRight, always, toggle_full_screen});
-    rows.push_back({kRowsLeft, kRowsY + 2 * kRowStep, kRowsRight, always, toggle_colors16});
+    rows.push_back({kRowsLeft, kRowsY, kRowsRight, start_editing});
+    rows.push_back({kRowsLeft, kRowsY + kRowStep, kRowsRight, toggle_full_screen});
+    rows.push_back({kRowsLeft, kRowsY + 2 * kRowStep, kRowsRight, toggle_colors16});
+    write_value(fnt1, 400, kRowsY + 4 * kRowStep, 4, [] { return message_frames > 0 ? message : std::string(); });
 
-    // The stone bar: the version (or the update), and the links.
-    write_value(fnt1, 400, 540, 4, status_text);
-    rows.push_back({250, 540, 550, update_clickable, update::install});
-    write(fnt1, 255, 578, 4, "pix.toms3.cc");
-    rows.push_back({151, 578, 359, always, [] { SDL_OpenURL("https://pix.toms3.cc"); }});
+    // The stone bar: the links.
+    write(fnt1, 255, 558, 4, "pix.toms3.cc");
+    rows.push_back({151, 558, 359, [] { SDL_OpenURL("https://pix.toms3.cc"); }});
     spawn<Rows>();
 }
 

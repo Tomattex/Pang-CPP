@@ -116,22 +116,11 @@ endif()
 add_subdirectory(src/game)
 
 # --- Launcher ----------------------------------------------------------------
-# What a player opens: starts the game, changes a few settings and updates the
-# port (src/launcher/update.hpp). Bump the version with every release.
-set(PIXPANG_VERSION "1.0.0")
-if(WIN32)
-    set(PIXPANG_UPDATE_DEFAULT "https://pix.toms3.cc/releases/port/windows.txt")
-else()
-    set(PIXPANG_UPDATE_DEFAULT "https://pix.toms3.cc/releases/port/linux.txt")
-endif()
-set(PIXPANG_UPDATE_URL "${PIXPANG_UPDATE_DEFAULT}" CACHE STRING "Where the launcher looks for new versions (empty: never)")
-add_executable(pixpang-launcher WIN32 src/launcher/launcher.cpp src/launcher/settings.cpp src/launcher/update.cpp)
+# What a player opens: starts the game and changes a few settings.
+add_executable(pixpang-launcher WIN32 src/launcher/launcher.cpp src/launcher/settings.cpp)
 target_link_libraries(pixpang-launcher PRIVATE fxrt)
-target_compile_definitions(pixpang-launcher PRIVATE
-    PIXPANG_VERSION="${PIXPANG_VERSION}" PIXPANG_UPDATE_URL="${PIXPANG_UPDATE_URL}")
 if(WIN32)
     target_sources(pixpang-launcher PRIVATE src/launcher/launcher.rc)
-    target_link_libraries(pixpang-launcher PRIVATE winhttp)
 endif()
 
 # --- Tools -------------------------------------------------------------------

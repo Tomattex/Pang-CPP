@@ -86,10 +86,10 @@ El juego acepta las mismas opciones que el original (`--nosound`, `--nomusic`, `
 ## Launcher (agregado del port)
 
 `pixpang-launcher.exe` es lo que abre un jugador. Es una sola pantalla armada con piezas del
-juego: una foto de nivel dentro del marco de madera, la barra de piedra con Pix y Pux, el logo
-PIXPANG y paneles como los del menú principal, con bolas que rebotan y se dividen como las del
-juego (un clic las revienta). Corre sobre el mismo runtime, así que se dibuja igual que el juego,
-con el puntero y los sonidos del menú.
+juego: una foto de nivel (a media luz, para que se lea el menú) dentro del marco de madera, la
+barra de piedra con Pix y Pux, el logo PIXPANG y paneles como los del menú principal, con bolas
+que rebotan y se dividen como las del juego (un clic las revienta). Corre sobre el mismo
+runtime, así que se dibuja igual que el juego, con el puntero y los sonidos del menú.
 
 - **Paneles**: **play** abre el juego, **online** lo abre directo en la pantalla Online y
   **replays** en sus repeticiones (con `--online=`, como al volver de ver una). Los títulos
@@ -100,35 +100,7 @@ con el puntero y los sonidos del menú.
   arranca con el tutorial; mientras tanto se pasa `--window`) y colores de 16 bits
   (`video.cfg`, que el launcher también aplica a sí mismo). Los textos salen del `.lng` del
   idioma del juego.
-- **Barra de piedra**: la versión del port, o la actualización; enlaces a pix.toms3.cc y a
-  PiXJuegos.
-
-### Actualizaciones
-
-Al abrirse, el launcher lee una lista en la web (`PIXPANG_UPDATE_URL`, por defecto
-`https://pix.toms3.cc/releases/port/windows.txt`; vacía, no busca):
-
-```
-version=1.0.1
-archivo=pixpang.exe 5358080 <sha256> 1.0.1/pixpang.exe
-archivo=pixpang-launcher.exe 3699712 <sha256> 1.0.1/pixpang-launcher.exe
-```
-
-Si la versión es mayor que la suya (`PIXPANG_VERSION` en `CMakeLists.txt`), la barra ofrece
-"Actualizar a la versión 1.0.1". Un clic baja cada archivo y revisa su tamaño y su SHA-256.
-Después pone cada uno en lugar del anterior, que queda como `.old` hasta la próxima vez,
-porque Windows deja renombrar un programa abierto pero no borrarlo. Al final el launcher se
-vuelve a abrir solo. Si algo falla, se vuelve atrás y se puede reintentar.
-
-Para publicar una versión:
-
-1. Subí `PIXPANG_VERSION`.
-2. Compilá con el árbol commiteado. El online solo conecta compilaciones del mismo commit.
-3. Corré `python tools/make_release.py <carpeta>`. Deja en `<carpeta>/<versión>/` los dos
-   programas y en `<carpeta>/windows.txt` la lista.
-4. Subí todo a `releases/port/`: primero la carpeta de la versión y al final el `.txt`.
-
-Para probar otro servidor sin compilar de nuevo: `pixpang-launcher.exe --update-url <dirección>`.
+- **Barra de piedra**: enlaces a pix.toms3.cc y a PiXJuegos.
 
 ## Colores de 16 bits (agregado del port)
 
