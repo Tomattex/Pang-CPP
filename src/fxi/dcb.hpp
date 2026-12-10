@@ -1,0 +1,68 @@
+#pragma once
+// A compiled Fénix program (.dcb), as Fénix 0.83/0.84 write them (versions
+// 0x0000 and 0x0100: every PiX Pang from the 2003 demos to 2.0). Read once and
+// then only looked at by the interpreter (vm.hpp).
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace fxi {
+
+// Base types of the DCB's type descriptions (fxc's BASETYPE in 0.83/0.84).
+enum BaseType : uint8_t {
+    T_UNDEFINED = 0,
+    T_DWORD = 1,
+    T_WORD = 2,
+    T_BYTE = 3,
+    T_FLOAT = 8,
+    T_STRING = 16,
+    T_ARRAY = 17,
+    T_STRUCT = 18,
+    T_POINTER = 19,
+};
+
+// DCB_TYPEDEF: up to 6 chunks (arrays of arrays of ... a base type).
+struct TypeDef {
+    static constexpr size_t kSize = 34;  // as stored in the file
+    uint8_t base[6] = {};
+    uint32_t count[6] = {};
+    uint32_t members = 0;  // varspace of a struct
+};
+
+// DCB_VAR: a variable or a struct member.
+struct Var {
+    TypeDef type;
+    uint32_t id = 0;
+    uint32_t offset = 0;
+    uint32_t varspace = 0;
+};
+
+struct ProcDef {
+    std::string name;
+    int params = 0;  // the first `params` dwords of the private data
+    std::vector<int32_t> code;
+    std::vector<uint8_t> privates;   // their values at the start
+    std::vector<uint32_t> strings;   // offsets of the string privates
+    std::vector<Var> vars;
+};
+
+struct Dcb {
+    uint32_t version = 0;
+    std::vector<ProcDef> procs;        // 0: the program itself
+    std::vector<std::string> strings;  // the literal strings (ids 0...)
+    std::vector<uint8_t> globals, locals;  // their values at the start
+    std::vector<uint32_t> local_strings;   // offsets of the string locals
+    std::vector<Var> glovars, locvars;
+    std::vector<std::vector<Var>> varspaces;
+    std::vector<uint32_t> imports;  // libraries (DLL names, as string ids)
+    std::unordered_map<uint32_t, std::string> ids;
+
+    std::string name_of(uint32_t id) const;
+};
+
+// nullopt and `error` set when `data` is not a DCB this interpreter reads.
+std::optional<Dcb> load_dcb(const std::vector<uint8_t>& data, std::string& error);
+
+}  // namespace fxi

@@ -1,0 +1,69 @@
+// pixpang-fxi: runs a compiled Fénix 0.83/0.84 program (.dcb) on the port's
+// runtime, for the versions of PiX Pang that are not translated (vm.hpp).
+//
+//   pixpang-fxi <game.dcb> [arguments for the game...]
+//
+// Like Fénix's fxi it works in the DCB's folder: the game finds its fpg/,
+// wav/... next to it. The runtime's own options (--window, --shot...) work too.
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+
+#include <algorithm>
+#include <filesystem>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "engine/fenix.hpp"
+#include "fxi/dcb.hpp"
+#include "fxi/sysprocs.hpp"
+#include "fxi/vm.hpp"
+
+namespace {
+
+namespace fs = std::filesystem;
+
+std::string g_dcb;  // as given on the command line
+
+fs::path utf8_path(const std::string& s) { return fs::path(std::u8string(s.begin(), s.end())); }
+
+bool is_dcb(const std::string& arg) {
+    std::string lower = arg;
+    std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return lower.size() > 4 && lower.ends_with(".dcb");
+}
+
+void boot() {
+    const fs::path path = utf8_path(g_dcb);
+    const auto data = fx::read_file(path);
+    if (!data) throw std::runtime_error("No se pudo abrir " + g_dcb);
+    std::string error;
+    auto dcb = fxi::load_dcb(*data, error);
+    if (!dcb) throw std::runtime_error(g_dcb + ": " + error);
+    fxi::set_vm(std::make_unique<fxi::Vm>(std::move(*dcb)));
+    fxi::setup_sysprocs(fxi::vm());
+
+    // ARGV: the interpreter, then what follows the DCB (fxi's main()).
+    std::vector<std::string> args;
+    for (const std::string& a : fx::argv)
+        if (a != g_dcb) args.push_back(fxi::to_latin1(a));
+    fxi::vm().start(args);
+}
+
+}  // namespace
+
+int main(int argc, char** args) {
+    for (int i = 1; i < argc; ++i)
+        if (is_dcb(args[i])) {
+            g_dcb = args[i];
+            break;
+        }
+    if (g_dcb.empty()) {
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "PiX Pang", "Uso: pixpang-fxi <juego.dcb>", nullptr);
+        return 1;
+    }
+    fx::set_data_dir(fs::absolute(utf8_path(g_dcb)).parent_path());
+    fx::RunOptions options;
+    options.title = "Fenix";
+    return fx::run(argc, args, options, boot);
+}

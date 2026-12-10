@@ -103,6 +103,7 @@ public:
     int father = 0;  // creator's id (re-pointed to the grandfather if the creator ends)
     int son = 0;     // last process created by this one
     int bigbro = 0;  // process created by the same father just before this one
+    int smallbro = 0;  // and just after
 
     // Fénix's reserved locals for the screen's dirty zones (see render.cpp):
     // the box the graphic covered when last looked at (BOX_X0...), and what it
@@ -148,6 +149,9 @@ protected:
     int get_id() {
         return scan_type(type_of<T>(), false);
     }
+    // The same two with a type known only at run time (spawn_as()).
+    int collision(TypeId t) { return scan_type(t, true); }
+    int get_id(TypeId t) { return scan_type(t, false); }
 
     void let_me_alone();
 
@@ -189,6 +193,21 @@ public:
     template <class T, class... Args>
     int create(Args&&... args) {
         return adopt<T>(std::forward<Args>(args)...)->id();
+    }
+
+    // The same two for a process whose Fénix type is only known at run time
+    // (a bytecode interpreter's): `type` is what collision(), get_id(),
+    // signal() and exists() compare.
+    int spawn_as(std::unique_ptr<Process> p, TypeId type) {
+        Process* raw = p.get();
+        register_process(std::move(p), type);
+        start(raw);
+        return raw->id();
+    }
+    int create_as(std::unique_ptr<Process> p, TypeId type) {
+        Process* raw = p.get();
+        register_process(std::move(p), type);
+        return raw->id();
     }
 
     Process* find(int id) const;           // live: not destroyed, not killed

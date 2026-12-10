@@ -123,6 +123,14 @@ if(WIN32)
     target_sources(pixpang-launcher PRIVATE src/launcher/launcher.rc)
 endif()
 
+# --- Fénix interpreter -------------------------------------------------------
+# Runs the compiled programs (.dcb) of the versions that are not translated.
+add_executable(pixpang-fxi WIN32 src/fxi/main.cpp src/fxi/dcb.cpp src/fxi/vm.cpp src/fxi/sysprocs.cpp)
+target_link_libraries(pixpang-fxi PRIVATE fxrt)
+if(MSVC)
+    target_link_options(pixpang-fxi PRIVATE /MAP)  # for tools/resolve_crash.py
+endif()
+
 # --- Tools -------------------------------------------------------------------
 add_executable(fxview src/tools/fxview.cpp)
 target_link_libraries(fxview PRIVATE fxrt)

@@ -51,6 +51,7 @@ void Scheduler::register_process(std::unique_ptr<Process> p, TypeId type) {
     if (current_) {
         p->father = current_->id();
         p->bigbro = current_->son;
+        if (Process* brother = find_instance(current_->son)) brother->smallbro = p->id();
         current_->son = p->id();
     }
     by_id_[p->id_] = p.get();
@@ -115,6 +116,9 @@ void Scheduler::end_process(Process* p) {
     for (auto& q : all_)
         if (!q->ended_ && q->father == p->id_) q->father = p->father;
     if (Process* dad = find_instance(p->father); dad && dad->son == p->id_) dad->son = p->bigbro;
+    // The brothers close the gap (instance_destroy()).
+    if (Process* big = find_instance(p->bigbro)) big->smallbro = p->smallbro;
+    if (Process* small = find_instance(p->smallbro)) small->bigbro = p->bigbro;
 }
 
 void Scheduler::check_current_alive() {
