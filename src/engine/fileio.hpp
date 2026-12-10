@@ -19,6 +19,8 @@ void fclose(int handle);
 // result is UTF-8: lines that already are valid UTF-8 are kept, anything else
 // is read as Latin-1. "" at end of file.
 std::string fgets(int handle);
+// Adds bytes to a file opened for writing (written out at fclose()); how many.
+size_t fwrite(int handle, const void* data, size_t size);
 bool feof(int handle);
 
 // --- Directories ---

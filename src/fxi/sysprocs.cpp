@@ -196,6 +196,11 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
          }},
         {"FOPEN(SI)", [](Vm& vm, Instance&, int32_t* a) { return fx::fopen(utf8(vm, a[0]), a[1]); }},
         {"FCLOSE(I)", [](Vm&, Instance&, int32_t* a) { fx::fclose(a[0]); return 1; }},
+        {"FWRITE(IV++)",
+         [](Vm& vm, Instance&, int32_t* a) {
+             const std::vector<uint8_t> data = vm.save_bytes(static_cast<uint32_t>(a[1]), static_cast<uint32_t>(a[2]), a[3]);
+             return static_cast<int32_t>(fx::fwrite(a[0], data.data(), data.size()));
+         }},
         {"FGETS(I)", [](Vm& vm, Instance&, int32_t* a) { return new_string(vm, to_latin1(fx::fgets(a[0]))); }},
         {"FILE_EXISTS(S)", [](Vm& vm, Instance&, int32_t* a) { return fx::file_exists(utf8(vm, a[0])) ? 1 : 0; }},
         {"MKDIR(S)", [](Vm& vm, Instance&, int32_t* a) { return fx::mkdir(utf8(vm, a[0])) ? 1 : 0; }},

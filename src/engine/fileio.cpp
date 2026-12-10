@@ -137,6 +137,14 @@ std::string fgets(int handle) {
     return latin1_to_utf8(out);
 }
 
+size_t fwrite(int handle, const void* data, size_t size) {
+    auto it = g_files.find(handle);
+    if (it == g_files.end() || !it->second.writing) return 0;
+    const auto* bytes = static_cast<const uint8_t*>(data);
+    it->second.data.insert(it->second.data.end(), bytes, bytes + size);
+    return size;
+}
+
 bool feof(int handle) {
     auto it = g_files.find(handle);
     return it == g_files.end() || it->second.pos >= it->second.data.size();
