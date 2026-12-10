@@ -4,7 +4,9 @@
 //   pixpang-fxi <game.dcb> [arguments for the game...]
 //
 // Like Fénix's fxi it works in the DCB's folder: the game finds its fpg/,
-// wav/... next to it. The runtime's own options (--window, --shot...) work too.
+// wav/... next to it. The runtime's own options (--window, --shot...) work too,
+// --colores16 draws in 16 bits like the original (the port's option) and
+// --window keeps the game in a window, whatever its own options say.
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
@@ -53,11 +55,12 @@ void boot() {
 }  // namespace
 
 int main(int argc, char** args) {
-    for (int i = 1; i < argc; ++i)
-        if (is_dcb(args[i])) {
-            g_dcb = args[i];
-            break;
-        }
+    for (int i = 1; i < argc; ++i) {
+        if (is_dcb(args[i]) && g_dcb.empty()) g_dcb = args[i];
+        // The port's 16-bit colours (the launcher passes the game's setting).
+        if (std::string(args[i]) == "--colores16") fx::set_colors16(true);
+        if (std::string(args[i]) == "--window") fxi::force_window(true);
+    }
     if (g_dcb.empty()) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "PiX Pang", "Uso: pixpang-fxi <juego.dcb>", nullptr);
         return 1;

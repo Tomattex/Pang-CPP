@@ -11,6 +11,7 @@ namespace {
 constexpr const char* kOptions = "./opciones.dat";
 constexpr const char* kVideo = "./video.cfg";
 constexpr const char* kOnline = "./online.cfg";
+constexpr const char* kLauncher = "./launcher.cfg";
 // Byte offsets in opciones.dat (Ops in game/globals.hpp, saved packed).
 constexpr size_t kLangOffset = 0, kWindowOffset = 11, kOptionsSize = 31;
 
@@ -60,6 +61,7 @@ Settings load_settings() {
     }
     s.colors16 = read_text(kVideo).find("colores16=1") != std::string::npos;
     s.nick = value_of(read_text(kOnline), "apodo");
+    s.version = value_of(read_text(kLauncher), "version");
     return s;
 }
 
@@ -78,6 +80,8 @@ void save_nick(const std::string& nick) {
     write_text(kOnline,
                "apodo=" + nick + "\nip=" + value_of(old, "ip") + "\nservidor=" + value_of(old, "servidor") + "\n");
 }
+
+void save_version(const std::string& version) { write_text(kLauncher, "version=" + version + "\n"); }
 
 GameWords game_words(const std::string& language) {
     GameWords w;

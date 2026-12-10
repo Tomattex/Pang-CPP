@@ -27,4 +27,7 @@ int32_t call(const SysProc& f, Vm& vm, Instance& self, int32_t* args);
 // Matches the program's imports (DLLs) with the functions they add.
 void setup_sysprocs(const Vm& vm);
 
+// --window: set_mode() always opens a window, whatever the game chose.
+void force_window(bool on);
+
 }  // namespace fxi

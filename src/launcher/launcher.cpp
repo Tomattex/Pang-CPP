@@ -4,8 +4,9 @@
 // photos, darkened, inside the wooden frame, the stone bar with Pix and Pux,
 // balls that bounce and split like the game's), the PIXPANG logo, panels like
 // the main menu's and rows like its options screen. From there the game starts
-// where the player wants (the menus, the Online screen or the replays), and the
-// full screen, 16-bit colours and online nickname change without opening it.
+// where the player wants (the menus, the Online screen or the replays), the
+// full screen, 16-bit colours and online nickname change without opening it,
+// and older versions of PiX Pang (versiones/) start on the Fénix interpreter.
 //
 // It runs on the port's runtime, like fxview, so it draws exactly like the game.
 #include <SDL3/SDL.h>
@@ -34,17 +35,18 @@ struct Words {
     const char* lng;
     const char* nick;      // as on the game's Online screen
     const char* colors16;  // as on the game's options screen (game/video.cpp)
+    const char* version;
     const char* missing;   // %s: the game's file
 };
 
 const Words kWords[] = {
-    {"espanol", "Apodo: ", "Colores de 16 bits", "No se encontró %s"},
-    {"english", "Nickname: ", "16-bit colours", "%s was not found"},
-    {"catala", "Àlies: ", "Colors de 16 bits", "No s'ha trobat %s"},
-    {"galego", "Alcume: ", "Cores de 16 bits", "Non se atopou %s"},
-    {"portuguese", "Apelido: ", "Cores de 16 bits", "%s não foi encontrado"},
-    {"italiano", "Soprannome: ", "Colori a 16 bit", "%s non trovato"},
-    {"france", "Pseudo : ", "Couleurs 16 bits", "%s introuvable"},
+    {"espanol", "Apodo: ", "Colores de 16 bits", "Versión", "No se encontró %s"},
+    {"english", "Nickname: ", "16-bit colours", "Version", "%s was not found"},
+    {"catala", "Àlies: ", "Colors de 16 bits", "Versió", "No s'ha trobat %s"},
+    {"galego", "Alcume: ", "Cores de 16 bits", "Versión", "Non se atopou %s"},
+    {"portuguese", "Apelido: ", "Cores de 16 bits", "Versão", "%s não foi encontrado"},
+    {"italiano", "Soprannome: ", "Colori a 16 bit", "Versione", "%s non trovato"},
+    {"france", "Pseudo : ", "Couleurs 16 bits", "Version", "%s introuvable"},
 };
 
 // The game's language; before the game ever chose one, the system's.
@@ -110,8 +112,9 @@ std::string utf8(const fs::path& p) {
     return std::string(u8.begin(), u8.end());
 }
 
-// Starts `program` (next to the launcher) with `args` from the game's folder.
-bool start(const std::string& program, std::vector<std::string> args) {
+// Starts `program` (next to the launcher) with `args` from `dir` (by default
+// the game's folder).
+bool start(const std::string& program, std::vector<std::string> args, const fs::path& dir = data_dir()) {
     const fs::path exe = launcher_dir() / program;
     std::error_code ec;
     if (!fs::exists(exe, ec)) {
@@ -123,10 +126,10 @@ bool start(const std::string& program, std::vector<std::string> args) {
     std::vector<const char*> c_args;
     for (const std::string& a : args) c_args.push_back(a.c_str());
     c_args.push_back(nullptr);
-    const std::string dir = utf8(data_dir());
+    const std::string cwd = utf8(dir);
     const SDL_PropertiesID props = SDL_CreateProperties();
     SDL_SetPointerProperty(props, SDL_PROP_PROCESS_CREATE_ARGS_POINTER, c_args.data());
-    SDL_SetStringProperty(props, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, dir.c_str());
+    SDL_SetStringProperty(props, SDL_PROP_PROCESS_CREATE_WORKING_DIRECTORY_STRING, cwd.c_str());
     SDL_SetBooleanProperty(props, SDL_PROP_PROCESS_CREATE_BACKGROUND_BOOLEAN, true);
     SDL_Process* process = SDL_CreateProcessWithProperties(props);
     SDL_DestroyProperties(props);
@@ -141,15 +144,73 @@ bool start(const std::string& program, std::vector<std::string> args) {
 
 #ifdef _WIN32
 constexpr const char* kGame = "pixpang.exe";
+constexpr const char* kInterpreter = "pixpang-fxi.exe";
 #else
 constexpr const char* kGame = "pixpang";
+constexpr const char* kInterpreter = "pixpang-fxi";
 #endif
+
+// The versions there are to play: the port's 2.0 (the translated game, with
+// online play and replays) and every folder of versiones/ with a compiled
+// Fénix program in it, which runs on the interpreter (src/fxi).
+struct Version {
+    std::string folder;  // in versiones/, "" for the port's 2.0
+    std::string shown;   // its name without "PiX Pang "
+    fs::path dcb;
+};
+std::vector<Version> versions;
+size_t chosen = 0;
+
+void find_versions() {
+    versions = {{"", "2.0", {}}};
+    std::vector<Version> found;
+    std::error_code ec;
+    for (const auto& dir : fs::directory_iterator(data_dir() / "versiones", ec)) {
+        if (!dir.is_directory(ec)) continue;
+        for (const auto& file : fs::directory_iterator(dir.path(), ec)) {
+            std::string ext = utf8(file.path().extension());
+            for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (ext != ".dcb") continue;
+            Version v{utf8(dir.path().filename()), {}, file.path()};
+            v.shown = v.folder;
+            for (const char* prefix : {"PiX Pang ", "PiX "})
+                if (v.shown.starts_with(prefix)) {
+                    v.shown.erase(0, std::char_traits<char>::length(prefix));
+                    break;
+                }
+            found.push_back(v);
+            break;
+        }
+    }
+    std::sort(found.begin(), found.end(), [](const Version& a, const Version& b) { return a.folder < b.folder; });
+    versions.insert(versions.end(), found.begin(), found.end());
+    chosen = 0;
+    for (size_t k = 0; k < versions.size(); ++k)
+        if (versions[k].folder == settings.version) chosen = k;
+}
+
+bool port_chosen() { return versions.empty() || versions[chosen].dcb.empty(); }
+
+void next_version() {
+    chosen = (chosen + 1) % versions.size();
+    settings.version = versions[chosen].folder;
+    launcher::save_version(settings.version);
+}
 
 // Where the game starts: the menus, or a section of its Online screen
 // (game/online.hpp: 0 games, 2 replays; the run goes straight there).
 enum class Go { Menus, Online, Replays };
 
 void play(Go go) {
+    if (!port_chosen()) {
+        // The launcher's settings reach the interpreter as options.
+        const Version& v = versions[chosen];
+        std::vector<std::string> args = {utf8(v.dcb)};
+        if (settings.colors16) args.push_back("--colores16");
+        if (!settings.full_screen) args.push_back("--window");
+        if (start(kInterpreter, args, v.dcb.parent_path())) fx::exit();
+        return;
+    }
     std::vector<std::string> args;
     if (go == Go::Online) args.push_back("--online=0");
     if (go == Go::Replays) args.push_back("--online=2");
@@ -383,6 +444,13 @@ struct Panel : Process {
         size_x = kPanelSize;
         bool on = false;
         for (;;) {
+            // Online play and replays are the port's 2.0's: faint for another version.
+            if (go != Go::Menus && !port_chosen()) {
+                alpha = 60, size_x = size_y = kPanelSize, on = false;
+                co_await frame();
+                continue;
+            }
+            if (alpha < 150) alpha = 150;
             const bool now = !editing && collision<Pointer>();
             if (now) {
                 over_menu = true;
@@ -597,6 +665,7 @@ struct PixJuegos : Process {
 
 void boot() {
     settings = launcher::load_settings();
+    find_versions();
     set_colors16(settings.colors16);
     words = &words_for(settings.language);
     game_words = launcher::game_words(settings.language.empty() ? std::string(words->lng) : settings.language);
@@ -645,7 +714,11 @@ void boot() {
     rows.push_back({kRowsLeft, kRowsY, kRowsRight, start_editing});
     rows.push_back({kRowsLeft, kRowsY + kRowStep, kRowsRight, toggle_full_screen});
     rows.push_back({kRowsLeft, kRowsY + 2 * kRowStep, kRowsRight, toggle_colors16});
-    write_value(fnt1, 400, kRowsY + 4 * kRowStep, 4, [] { return message_frames > 0 ? message : std::string(); });
+    // Which PiX Pang: a click goes on to the next one.
+    write(fnt1, kRowsLeft, kRowsY + 3 * kRowStep, 3, words->version);
+    write_value(fnt1, kRowsRight, kRowsY + 3 * kRowStep, 5, [] { return versions[chosen].shown; });
+    if (versions.size() > 1) rows.push_back({kRowsLeft, kRowsY + 3 * kRowStep, kRowsRight, next_version});
+    write_value(fnt1, 400, kRowsY + 4 * kRowStep + 5, 4, [] { return message_frames > 0 ? message : std::string(); });
 
     // The stone bar: the links.
     write(fnt1, 255, 558, 4, "pix.toms3.cc");

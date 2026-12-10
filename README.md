@@ -20,7 +20,8 @@ git clone https://github.com/cherryh4ck/Pang-CPP.git port
 | `src/game/` | El juego traducido: un `.cpp` por archivo original (`pixpang.prg` está partido en `pixpang1..4.cpp`) |
 | `src/game/globals.hpp` | Las `GLOBAL`/`LOCAL` del original |
 | `src/game/procs.hpp` | Un `struct` por proceso; lo genera `tools/gen_procs.py` |
-| `src/launcher/` | El launcher: abre el juego, cambia algunos ajustes y actualiza el port |
+| `src/launcher/` | El launcher: abre el juego o una versión anterior y cambia algunos ajustes |
+| `src/fxi/` | Intérprete de Fénix 0.83/0.84 para las versiones anteriores (`.dcb`) |
 | `src/tools/fxview.cpp` | Visor de FPG y fuentes, y sandbox del runtime |
 | `src/tests/fxtest.cpp` | Tests de semántica del runtime (planificador, colisiones, strings) |
 | `third_party/` | `stb_image`, `stb_image_write`, `stb_vorbis` (dominio público) y `jar_xm` (WTFPL) |
@@ -63,6 +64,7 @@ python port\tools\resolve_crash.py port\build\bin\pixpang.map 0x5F9E7 0x43179
 
 ```bat
 port\build\bin\pixpang-launcher.exe     :: el launcher (lo que abre un jugador)
+port\build\bin\pixpang-fxi.exe juego.dcb :: una versión anterior, en el intérprete de Fénix
 port\build\bin\pixpang.exe              :: el juego
 port\build\bin\pixpang.exe --window     :: en ventana aunque opciones.dat diga pantalla completa
 port\build\bin\fxtest.exe               :: tests del runtime
@@ -100,7 +102,37 @@ runtime, así que se dibuja igual que el juego, con el puntero y los sonidos del
   arranca con el tutorial; mientras tanto se pasa `--window`) y colores de 16 bits
   (`video.cfg`, que el launcher también aplica a sí mismo). Los textos salen del `.lng` del
   idioma del juego.
+- **Versión**: la 2.0 del port o cualquiera de `versiones/` (ver abajo); un clic pasa a la
+  siguiente y queda guardada en `launcher.cfg`. Con otra versión, **play** la abre en el
+  intérprete con los ajustes de pantalla completa y 16 bits, y **online**/**replays** se apagan
+  (son de la 2.0 del port).
 - **Barra de piedra**: enlaces a pix.toms3.cc y a PiXJuegos.
+
+## Otras versiones (agregado del port)
+
+Las versiones anteriores de PiX Pang no están traducidas: corren tal como se compilaron, en
+`pixpang-fxi.exe` (`src/fxi/`), un intérprete del bytecode de Fénix 0.83/0.84 hecho sobre el
+mismo runtime. Es el `i_main.c` de Fénix 0.83b (el fuente más cercano al 0.84 que las compiló):
+cada proceso del `.dcb` es un proceso del planificador del port, sus variables predefinidas
+(`x`, `graph`, `father`, `mouse.x`, `timer[]`...) son los campos y globales del runtime
+(encontrados por nombre en las tablas del `.dcb`) y las funciones del sistema son las mismas
+que usa la 2.0. Así que dibujo, colisiones, sonido y orden de los procesos ya están comprobados.
+
+```bat
+pixpang-fxi.exe "versiones\PiX Pang 1.6d\pixpang.dcb" [--window] [--colores16]
+```
+
+- **Comprobado**: con el `pixpang.dcb` original de la 2.0 da los mismos cuadros, píxel a píxel,
+  que la 2.0 traducida (intro, menú y 4 minutos de demos). Pantallas de la 1.0 y la 1.6d dan
+  iguales a las de su intérprete original (con `--colores16`).
+- **`versiones/`**: una carpeta por versión, con su `.dcb` y sus datos (sin los ejecutables
+  viejos). Cada una guarda sus opciones y récords en su carpeta. Corren las compiladas con
+  Fénix 0.83/0.84: 1.0, 1.5, 1.6b, 1.6c, 1.6d y PiX Super Pang 2.0.
+- **Fuentes FNX**: las de 1.0 a 1.6c y Super Pang son de 1 bit; se pintan con el color del
+  texto y, como en Fénix, leen el texto como DOS (`dos_to_win`).
+- **Falta**: la música `.it` (1.0 y Super Pang suenan sin música), las demos 0.6 (sus
+  instaladores no guardan los nombres de los archivos) y las 2.1 (Fénix 0.93 y BennuGD usan
+  otro formato de `.dcb`).
 
 ## Colores de 16 bits (agregado del port)
 

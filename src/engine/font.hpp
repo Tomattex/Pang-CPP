@@ -16,13 +16,14 @@ char32_t next_code_point(std::string_view s, size_t& i);
 
 struct Glyph {
     int width = 0, height = 0;
+    int xoffset = 0;   // from the pen to the glyph's left edge (FNX fonts)
     int yoffset = 0;   // distance from the text's top line to the glyph's top
     int xadvance = 0;  // horizontal pen advance
     int atlas_x = 0, atlas_y = 0;
     bool present() const { return width > 0 && height > 0; }
 };
 
-enum class Charset { Iso8859_1, Cp850 };
+enum class Charset { Iso8859_1, Cp850, DosToWin };
 
 // A bitmap font. Font 0 is Fénix's own 8x8 system font (tinted with the text
 // colour); the rest are DIV .FNT files.
@@ -39,6 +40,8 @@ public:
     ~Font();
 
     bool is_system() const { return system_; }
+    // Painted in the text colour (set_text_color()): the system font and 1-bit FNX fonts.
+    bool tinted() const { return tinted_; }
     Charset charset() const { return charset_; }
     void set_charset(Charset c) { charset_ = c; }
 
@@ -62,9 +65,11 @@ public:
 
 private:
     Font() = default;
+    static std::unique_ptr<Font> load_fnx(const std::vector<uint8_t>& data, const uint32_t* palette);
     SDL_Texture* atlas(SDL_Renderer* renderer);
 
     bool system_ = false;
+    bool tinted_ = false;
     Charset charset_ = Charset::Iso8859_1;
     std::array<Glyph, 256> glyphs_{};
     std::vector<uint32_t> atlas_px_;

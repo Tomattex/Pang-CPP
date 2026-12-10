@@ -27,6 +27,13 @@ constexpr Entry kTable[] = {
 };
 
 constexpr int kFirstInstance = 65537;
+bool g_force_window = false;
+
+void set_mode(int w, int h, int depth) {
+    if (g_force_window) fx::full_screen = false;
+    if (h) fx::set_mode(w, h, depth);
+    else fx::set_mode(w);  // the m800x600 kind
+}
 
 const std::string& text(Vm& vm, int32_t id) { return vm.strings.get(id); }
 std::string utf8(Vm& vm, int32_t id) { return to_utf8(vm.strings.get(id)); }
@@ -98,8 +105,8 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
         {"SELECT_JOY(I)", [](Vm&, Instance&, int32_t* a) { fx::select_joy(a[0]); return 1; }},
 
         // --- Screen and graphics ---
-        {"SET_MODE(I)", [](Vm&, Instance&, int32_t* a) { fx::set_mode(a[0]); return 1; }},
-        {"SET_MODE(III)", [](Vm&, Instance&, int32_t* a) { fx::set_mode(a[0], a[1], a[2]); return 1; }},
+        {"SET_MODE(I)", [](Vm&, Instance&, int32_t* a) { set_mode(a[0], 0, 0); return 1; }},
+        {"SET_MODE(III)", [](Vm&, Instance&, int32_t* a) { set_mode(a[0], a[1], a[2]); return 1; }},
         {"SET_FPS(II)", [](Vm&, Instance&, int32_t* a) { fx::set_fps(a[0], a[1]); return 1; }},
         {"SET_TITLE(S)", [](Vm& vm, Instance&, int32_t* a) { fx::set_title(utf8(vm, a[0])); return 1; }},
         {"SET_ICON(II)", [](Vm&, Instance&, int32_t* a) { fx::set_icon(a[0], a[1]); return 1; }},
@@ -244,6 +251,8 @@ void setup_sysprocs(const Vm& vm) {
         if (name.find("image") != std::string::npos) add(next++, "LOAD_IMAGE", "S");
     }
 }
+
+void force_window(bool on) { g_force_window = on; }
 
 const SysProc* sysproc(int code) {
     auto it = by_code().find(code);

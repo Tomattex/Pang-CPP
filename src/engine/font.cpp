@@ -74,6 +74,7 @@ constexpr uint8_t kSystemFont[256 * 8] = {
 std::unique_ptr<Font> Font::system() {
     std::unique_ptr<Font> f(new Font());
     f->system_ = true;
+    f->tinted_ = true;
     f->charset_ = Charset::Cp850;
     f->atlas_w_ = 16 * kSystemCharSize;
     f->atlas_h_ = 16 * kSystemCharSize;
@@ -104,7 +105,9 @@ std::unique_ptr<Font> Font::system() {
 
 bool Font::read_palette(const std::vector<uint8_t>& data, uint32_t out[256]) {
     static constexpr size_t kHeader = 8;
-    if (data.size() < kHeader + 768 || std::memcmp(data.data(), "fnt\x1a\x0d\x0a", 6) != 0) return false;
+    if (data.size() < kHeader + 768) return false;
+    const bool fnx8 = std::memcmp(data.data(), "fnx\x1a\x0d\x0a", 6) == 0 && (data[7] == 0 || data[7] == 8);
+    if (std::memcmp(data.data(), "fnt\x1a\x0d\x0a", 6) != 0 && !fnx8) return false;
     for (int i = 0; i < 256; ++i) {
         const uint8_t* p = data.data() + kHeader + i * 3;
         out[i] = i == 0 ? kTransparent
@@ -113,9 +116,76 @@ bool Font::read_palette(const std::vector<uint8_t>& data, uint32_t out[256]) {
     return true;
 }
 
+// Fénix's own format (gr_font_loadfrom()): a byte of depth in the header, the
+// palette only at 8 bits, then per glyph its size, advance and offsets. The
+// older PiX Pangs use it with 1-bit glyphs, painted in the text colour.
+std::unique_ptr<Font> Font::load_fnx(const std::vector<uint8_t>& data, const uint32_t* forced_palette) {
+    static constexpr size_t kHeader = 8, kGlyph = 28;
+    const int bpp = data[7] ? data[7] : 8;
+    if (bpp != 1 && bpp != 8 && bpp != 16) return nullptr;
+    const size_t table = kHeader + (bpp == 8 ? 768 + 576 : 0) + 4;
+    if (data.size() < table + 256 * kGlyph) return nullptr;
+    uint32_t palette[256];
+    if (bpp == 8) {
+        read_palette(data, palette);
+        if (forced_palette) std::copy(forced_palette, forced_palette + 256, palette);
+    }
+
+    std::unique_ptr<Font> f(new Font());
+    f->tinted_ = bpp == 1;
+    // Charset 0 (ISO-8859) makes Fénix read the text as DOS and look the
+    // glyph up at the Windows position (dos_to_win[]).
+    f->charset_ = rd32(data.data() + table - 4) == 0 ? Charset::DosToWin : Charset::Cp850;
+    struct Raw {
+        int w, h, xadvance, xoff, yoff, offset;
+    } raw[256];
+    int cell_w = 1, cell_h = 1;
+    for (int i = 0; i < 256; ++i) {
+        const uint8_t* e = data.data() + table + i * kGlyph;
+        raw[i] = {rd32(e), rd32(e + 4), rd32(e + 8), rd32(e + 16), rd32(e + 20), rd32(e + 24)};
+        const size_t row = bpp == 1 ? (size_t(std::max(raw[i].w, 0)) + 7) / 8 : size_t(std::max(raw[i].w, 0)) * bpp / 8;
+        const bool ok = raw[i].w > 0 && raw[i].h > 0 && raw[i].offset > 0 &&
+                        size_t(raw[i].offset) + row * size_t(raw[i].h) <= data.size();
+        if (!ok) raw[i].w = raw[i].h = 0;
+        cell_w = std::max(cell_w, raw[i].w);
+        cell_h = std::max(cell_h, raw[i].h);
+    }
+    f->atlas_w_ = cell_w * 16;
+    f->atlas_h_ = cell_h * 16;
+    f->atlas_px_.assign(size_t(f->atlas_w_) * f->atlas_h_, kTransparent);
+    for (int i = 0; i < 256; ++i) {
+        Glyph& g = f->glyphs_[i];
+        g.xadvance = raw[i].xadvance;
+        g.atlas_x = (i % 16) * cell_w;
+        g.atlas_y = (i / 16) * cell_h;
+        if (!raw[i].w) continue;
+        g.width = raw[i].w;
+        g.height = raw[i].h;
+        g.xoffset = raw[i].xoff;
+        g.yoffset = raw[i].yoff;
+        const uint8_t* src = data.data() + raw[i].offset;
+        for (int y = 0; y < g.height; ++y)
+            for (int x = 0; x < g.width; ++x) {
+                uint32_t c = kTransparent;
+                if (bpp == 1) {
+                    if (src[y * ((g.width + 7) / 8) + x / 8] & (0x80 >> (x & 7))) c = 0xffffffffu;
+                } else if (bpp == 8) {
+                    c = palette[src[y * g.width + x]];
+                } else {
+                    c = rgb565_to_argb(src[(y * g.width + x) * 2] | src[(y * g.width + x) * 2 + 1] << 8);
+                }
+                f->atlas_px_[size_t(g.atlas_y + y) * f->atlas_w_ + g.atlas_x + x] = c;
+            }
+    }
+    if (f->glyphs_[' '].xadvance == 0) f->glyphs_[' '].xadvance = 4;
+    return f;
+}
+
 std::unique_ptr<Font> Font::load_fnt(const std::vector<uint8_t>& data, const uint32_t* forced_palette) {
     static constexpr size_t kHeader = 8, kPalette = 768, kGamma = 576;
     static constexpr size_t kTable = kHeader + kPalette + kGamma + 4;
+    if (data.size() > kHeader && std::memcmp(data.data(), "fnx\x1a\x0d\x0a", 6) == 0)
+        return load_fnx(data, forced_palette);
     if (data.size() < kTable + 256 * 16 || std::memcmp(data.data(), "fnt\x1a\x0d\x0a", 6) != 0) return nullptr;
 
     uint32_t palette[256];
@@ -165,7 +235,9 @@ std::unique_ptr<Font> Font::load_fnt(const std::vector<uint8_t>& data, const uin
 }
 
 int Font::glyph_index(char32_t cp) const {
-    const int idx = charset_ == Charset::Cp850 ? to_cp850(cp) : (cp < 256 ? static_cast<int>(cp) : -1);
+    int idx = charset_ == Charset::Cp850 ? to_cp850(cp) : (cp < 256 ? static_cast<int>(cp) : -1);
+    // The byte as a DOS character, at its Windows position.
+    if (charset_ == Charset::DosToWin && idx >= 0x80) idx = kCp850High[idx - 0x80] < 256 ? kCp850High[idx - 0x80] : -1;
     return idx >= 0 && idx < 256 ? idx : -1;
 }
 
@@ -218,8 +290,8 @@ SDL_Texture* Font::atlas(SDL_Renderer* renderer) {
 void Font::draw(SDL_Renderer* renderer, std::string_view utf8, float x, float y, uint32_t color) {
     SDL_Texture* tex = atlas(renderer);
     if (!tex) return;
-    // set_text_color() only tints the 1-bit system font.
-    if (system_) SDL_SetTextureColorMod(tex, (color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff);
+    // set_text_color() only tints the 1-bit fonts.
+    if (tinted_) SDL_SetTextureColorMod(tex, (color >> 16) & 0xff, (color >> 8) & 0xff, color & 0xff);
     float pen = x;
     for (size_t i = 0; i < utf8.size();) {
         const int idx = glyph_index(next_code_point(utf8, i));
@@ -227,7 +299,7 @@ void Font::draw(SDL_Renderer* renderer, std::string_view utf8, float x, float y,
         const Glyph& g = glyphs_[idx];
         if (g.present()) {
             const SDL_FRect src{float(g.atlas_x), float(g.atlas_y), float(g.width), float(g.height)};
-            const SDL_FRect dst{pen, y + g.yoffset, float(g.width), float(g.height)};
+            const SDL_FRect dst{pen + g.xoffset, y + g.yoffset, float(g.width), float(g.height)};
             SDL_RenderTexture(renderer, tex, &src, &dst);
         }
         pen += g.xadvance;
@@ -245,9 +317,9 @@ void Font::draw_to(uint32_t* pixels, int pitch_px, int width, int height, std::s
             const int dy = y + g.yoffset + gy;
             if (dy < 0 || dy >= height) continue;
             for (int gx = 0; gx < g.width; ++gx) {
-                const int dx = pen + gx;
+                const int dx = pen + g.xoffset + gx;
                 uint32_t c = atlas_px_[size_t(g.atlas_y + gy) * atlas_w_ + g.atlas_x + gx];
-                if (system_ && (c >> 24)) c = color;
+                if (tinted_ && (c >> 24)) c = color;
                 if (dx >= 0 && dx < width && (c >> 24)) pixels[size_t(dy) * pitch_px + dx] = c;
             }
         }
