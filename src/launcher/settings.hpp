@@ -1,0 +1,37 @@
+#pragma once
+// The few settings the launcher changes, kept where the game itself keeps them
+// (all under the data directory, see engine/files.hpp):
+//   opciones.dat  the original's options: its "ventana" byte (full screen) and
+//                 op_lang, the language the game was set to
+//   video.cfg     the port's display settings: colores16=
+//   online.cfg    the port's online settings: apodo= (ip= and servidor= kept)
+// opciones.dat is only edited, never created: without it the game starts with
+// its first-time tutorial, and the launcher must not skip that.
+#include <string>
+
+namespace launcher {
+
+struct Settings {
+    bool full_screen = true;  // ventana == 0, the original's default
+    bool colors16 = false;
+    std::string nick;
+    std::string language;  // lng file name ("espanol"), "" when the game never chose one
+    bool has_options = false;  // opciones.dat exists
+};
+
+Settings load_settings();
+
+// Each saves one setting at once. Full screen without opciones.dat is not
+// saved: the launcher passes --window instead (see Settings).
+void save_full_screen(bool on);
+void save_colors16(bool on);
+void save_nick(const std::string& nick);
+
+// The game's own words for its options screen, from the language's lng file:
+// "Pantalla completa", "Sí", "No" (lines 63, 34 and 35, as Lee_cadenas reads them).
+struct GameWords {
+    std::string full_screen = "Full screen", yes = "Yes", no = "No";
+};
+GameWords game_words(const std::string& language);
+
+}  // namespace launcher
