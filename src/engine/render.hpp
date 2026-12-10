@@ -26,6 +26,9 @@ inline constexpr int c_screen = 0, c_scroll = 1;
 void define_region(int n, int x, int y, int width, int height);
 void put_screen(int file, int graph);  // draws a map centred on the background
 void clear_screen();
+// FADE(r, g, b, speed): towards those percentages of every colour (see render.cpp).
+void fade(int r, int g, int b, int speed);
+bool fading();  // the FADING global
 void xput(int file, int graph, int x, int y, int angle, int size, int flags, int region);
 
 // Copy of the screen as last drawn, as a new system map; returns its code.

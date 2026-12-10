@@ -318,6 +318,47 @@ int Graphics::load_image(std::string_view fenix_path) {
 
 int Graphics::new_map(int width, int height) { return add_map(std::make_unique<Map>(width, height)); }
 
+// A loose MAP file (gr_read_map()): magic, size, code and name, the palette at
+// 8 bits, then the control points and the pixels.
+int Graphics::load_map(std::string_view fenix_path) {
+    const auto path = resolve(fenix_path);
+    auto data = read_maybe_gzip(path);
+    if (!data || data->size() < 48) {
+        SDL_Log("load_map: no se pudo leer %s", path.string().c_str());
+        return 0;
+    }
+    const bool is16 = std::memcmp(data->data(), "m16\x1a\x0d\x0a", 7) == 0;
+    const bool is8 = std::memcmp(data->data(), "map\x1a\x0d\x0a", 7) == 0;
+    if (!is16 && !is8) {
+        SDL_Log("load_map: formato no soportado en %s", path.string().c_str());
+        return 0;
+    }
+    Reader r(*data);
+    r.take(8);
+    const int w = r.i16() & 0xffff, h = r.i16() & 0xffff;
+    r.take(4 + 32);  // code, name
+    std::vector<uint32_t> palette;
+    if (is8) {
+        if (!r.has(768 + 576)) return 0;
+        palette = read_palette(r);
+    }
+    if (!r.has(2)) return 0;
+    const int flags = r.i16() & 0xffff, ncp = flags & 0xfff;
+    const int bpp = is16 ? 2 : 1;
+    if (w <= 0 || h <= 0 || (flags & 0x1000) || !r.has(size_t(ncp) * 4 + size_t(w) * h * bpp)) return 0;
+    auto m = std::make_unique<Map>(w, h);
+    for (int i = 0; i < ncp; ++i) {
+        const int px = r.i16(), py = r.i16();
+        m->set_control_point(i, {px, py});
+    }
+    uint32_t* out = m->pixels();
+    const uint8_t* src = r.take(size_t(w) * h * bpp);
+    for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
+        out[i] = is16 ? rgb565_to_argb(src[i * 2] | (src[i * 2 + 1] << 8)) : palette[src[i]];
+    m->mark_dirty();
+    return add_map(std::move(m));
+}
+
 void Graphics::unload_map(int file, int graph) {
     if (graph > 999 && system_.get(graph)) {
         system_.remove(graph);
@@ -345,6 +386,7 @@ int load_fpg(std::string_view path) { return graphics().load_fpg(path); }
 void unload_fpg(int file) { graphics().unload_fpg(file); }
 int load_png(std::string_view path) { return graphics().load_image(path); }
 int load_image(std::string_view path) { return graphics().load_image(path); }
+int load_map(std::string_view path) { return graphics().load_map(path); }
 int new_map(int width, int height, int /*depth*/) { return graphics().new_map(width, height); }
 void unload_map(int file, int graph) { graphics().unload_map(file, graph); }
 

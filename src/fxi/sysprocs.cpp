@@ -16,14 +16,18 @@
 namespace fxi {
 namespace {
 
-// fxi 0.84's table (the same in PiX Pang 1.0, 1.5 and 2.0's interpreters).
+// fxi 0.84's table (the same in PiX Pang 1.0, 1.5 and 2.0's interpreters) and
+// 0.83's (the 2003 demos'): the same functions, numbered differently.
 struct Entry {
     int code;
     const char* name;
     const char* params;
 };
-constexpr Entry kTable[] = {
+constexpr Entry kTable084[] = {
 #include "fxi/sysprocs084.inc"
+};
+constexpr Entry kTable083[] = {
+#include "fxi/sysprocs083.inc"
 };
 
 constexpr int kFirstInstance = 65537;
@@ -115,6 +119,9 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
         {"UNLOAD_MAP(II)", [](Vm&, Instance&, int32_t* a) { fx::unload_map(a[0], a[1]); return 1; }},
         {"LOAD_PNG(S)", [](Vm& vm, Instance&, int32_t* a) { return fx::load_png(utf8(vm, a[0])); }},
         {"LOAD_IMAGE(S)", [](Vm& vm, Instance&, int32_t* a) { return fx::load_image(utf8(vm, a[0])); }},
+        {"LOAD_MAP(S)", [](Vm& vm, Instance&, int32_t* a) { return fx::load_map(utf8(vm, a[0])); }},
+        {"FADE(IIII)", [](Vm&, Instance&, int32_t* a) { fx::fade(a[0], a[1], a[2], a[3]); return 1; }},
+        {"FADE_ON()", [](Vm&, Instance&, int32_t*) { fx::fade(100, 100, 100, 16); return 1; }},
         {"NEW_MAP(III)", [](Vm&, Instance&, int32_t* a) { return fx::new_map(a[0], a[1], a[2]); }},
         {"GRAPHIC_INFO(III)", [](Vm&, Instance&, int32_t* a) { return fx::graphic_info(a[0], a[1], a[2]); }},
         {"MAP_GET_PIXEL(IIII)", [](Vm&, Instance&, int32_t* a) { return fx::map_get_pixel(a[0], a[1], a[2], a[3]); }},
@@ -246,8 +253,11 @@ void add(int code, const char* name, const char* params) {
 void setup_sysprocs(const Vm& vm) {
     table().clear();
     by_code().clear();
-    table().reserve(std::size(kTable) + 8);
-    for (const Entry& e : kTable) add(e.code, e.name, e.params);
+    table().reserve(std::size(kTable084) + 8);
+    if (vm.dcb().version < 0x0100)
+        for (const Entry& e : kTable083) add(e.code, e.name, e.params);
+    else
+        for (const Entry& e : kTable084) add(e.code, e.name, e.params);
     // Libraries take the codes after the interpreter's own, in import order.
     int next = 0x19f;
     for (uint32_t lib : vm.dcb().imports) {

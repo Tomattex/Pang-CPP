@@ -127,14 +127,19 @@ pixpang-fxi.exe "versiones\PiX Pang 1.6d\pixpang.dcb" [--window] [--colores16]
   iguales a las de su intérprete original (con `--colores16`).
 - **`versiones/`**: una carpeta por versión, con su `.dcb` y sus datos (sin los ejecutables
   viejos). Cada una guarda sus opciones y récords en su carpeta. Corren las compiladas con
-  Fénix 0.83/0.84: 1.0, 1.5, 1.6b, 1.6c, 1.6d y PiX Super Pang 2.0.
+  Fénix 0.83/0.84: las dos demos 0.6 de 2003, 1.0, 1.5, 1.6b, 1.6c, 1.6d y PiX Super Pang 2.0.
+- **Demos 0.6 (Fénix 0.83)**: sus `.dcb` no traen los nombres de las variables, así que las
+  predefinidas van en los lugares fijos de 0.83 (otro orden que en 0.84), con su propia tabla de
+  funciones; y como 0.83 dibujaba la pantalla entera en cada cuadro, sin zonas, se dibuja así.
+  Usan `FADE()` (en 16 bits, aplicado a la pantalla ya dibujada mientras dura, como
+  `gr_fade16()`) y `LOAD_MAP()`. Sus instaladores (Inno Setup 4.0.5) guardan los nombres de
+  los archivos en la cabecera, comprimida en bloques de 4 KB con un CRC delante de cada uno.
 - **Fuentes FNX**: las de 1.0 a 1.6c y Super Pang son de 1 bit; se pintan con el color del
   texto y, como en Fénix, leen el texto como DOS (`dos_to_win`).
 - **Música `.it`** (la de los jefes de la 1.0): con libxmp-lite, configurada como SDL_mixer
   configuraba MikMod para Fénix (sin interpolación, separación estéreo completa, volumen
   general 96/128, la canción termina al final y la vuelta la empieza de nuevo).
-- **Falta**: las demos 0.6 (sus instaladores no guardan los nombres de los archivos) y las 2.1
-  (Fénix 0.93 y BennuGD usan otro formato de `.dcb`).
+- **Falta**: las 2.1 (Fénix 0.93 y BennuGD usan otro formato de `.dcb`).
 
 ## Colores de 16 bits (agregado del port)
 

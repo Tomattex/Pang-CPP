@@ -154,7 +154,7 @@ enum class Vm::Field : uint8_t {
     ScrollSpeed, ScrollRegion1, ScrollRegion2, ScrollFlags1, ScrollFlags2, Timer, TextZ, Ascii, ScanCode,
     RestoreType, DumpType, Fps, GraphMode, AlphaSteps, SoundFreq, SoundMode, FullScreen, FileinfoPath,
     FileinfoName, FileinfoDirectory, FileinfoHidden, FileinfoReadonly, FileinfoSize, FileinfoCreated,
-    FileinfoModified,
+    FileinfoModified, Fading,
 };
 
 // A string global the runtime keeps as std::string (fileinfo.name...): the id
@@ -237,7 +237,7 @@ void Vm::map_fields() {
         {"SCROLL.CAMERA", F::ScrollCamera}, {"SCROLL.RATIO", F::ScrollRatio}, {"SCROLL.SPEED", F::ScrollSpeed},
         {"SCROLL.REGION1", F::ScrollRegion1}, {"SCROLL.REGION2", F::ScrollRegion2},
         {"SCROLL.FLAGS1", F::ScrollFlags1}, {"SCROLL.FLAGS2", F::ScrollFlags2}, {"TIMER", F::Timer},
-        {"TEXT_Z", F::TextZ}, {"ASCII", F::Ascii}, {"SCAN_CODE", F::ScanCode}, {"RESTORE_TYPE", F::RestoreType},
+        {"TEXT_Z", F::TextZ}, {"FADING", F::Fading}, {"ASCII", F::Ascii}, {"SCAN_CODE", F::ScanCode}, {"RESTORE_TYPE", F::RestoreType},
         {"DUMP_TYPE", F::DumpType}, {"FPS", F::Fps}, {"GRAPH_MODE", F::GraphMode}, {"ALPHA_STEPS", F::AlphaSteps},
         {"SOUND_FREQ", F::SoundFreq}, {"SOUND_MODE", F::SoundMode}, {"FULL_SCREEN", F::FullScreen},
         {"FILEINFO.PATH", F::FileinfoPath}, {"FILEINFO.NAME", F::FileinfoName},
@@ -263,6 +263,42 @@ void Vm::map_fields() {
         }
     });
     global_strings_.resize(4);
+    if (dcb_.locvars.empty() || dcb_.glovars.empty()) map_fixed_fields();
+}
+
+// Programs compiled without names (the 2003 demos) get Fénix 0.83's fixed
+// layout (offsets.h of 0.83b).
+void Vm::map_fixed_fields() {
+    using F = Vm::Field;
+    const auto local = [&](uint32_t off, F f) {
+        if (off / 4 < local_fields_.size()) local_fields_[off / 4] = f;
+    };
+    const auto global = [&](uint32_t off, F f, int index = 0) {
+        if (off / 4 < global_fields_.size()) global_fields_[off / 4] = f, global_index_[off / 4] = index;
+    };
+    if (dcb_.locvars.empty()) {
+        const F locals[] = {F::Father, F::Son, F::Smallbro, F::Bigbro, F::Priority, F::Ctype};
+        local(0, F::Id), local(8, F::Type), local(16, F::Status);
+        local(48, F::BoxX0), local(52, F::BoxY0), local(56, F::BoxX1), local(60, F::BoxY1);
+        for (uint32_t k = 0; k < std::size(locals); ++k) local(64 + 4 * k, locals[k]);
+        const F coords[] = {F::X, F::Y, F::Z, F::Graph, F::Flags, F::Size, F::Angle, F::Region, F::File};
+        for (uint32_t k = 0; k < std::size(coords); ++k) local(92 + 4 * k, coords[k]);
+        local(140, F::Resolution), local(144, F::Alpha), local(148, F::SizeX), local(152, F::SizeY);
+    }
+    if (dcb_.glovars.empty()) {
+        const F mouse[] = {F::MouseX, F::MouseY, F::MouseGraph, F::MouseFile, F::MouseZ, F::MouseAngle,
+                           F::MouseSize, F::MouseFlags, F::MouseRegion, F::MouseLeft, F::MouseMiddle, F::MouseRight};
+        for (uint32_t k = 0; k < std::size(mouse); ++k) global(4 * k, mouse[k]);
+        const F scroll[] = {F::ScrollX0, F::ScrollY0, F::ScrollX1, F::ScrollY1, F::ScrollZ, F::ScrollCamera,
+                            F::ScrollRatio, F::ScrollSpeed, F::ScrollRegion1, F::ScrollRegion2, F::ScrollFlags1,
+                            F::ScrollFlags2};
+        for (int n = 0; n < 10; ++n)
+            for (uint32_t k = 0; k < std::size(scroll); ++k) global(48 + 80 * n + 4 * k, scroll[k], n);
+        for (int n = 0; n < 10; ++n) global(912 + 4 * n, F::Timer, n);
+        global(952, F::TextZ), global(956, F::Fading), global(964, F::Ascii), global(968, F::ScanCode);
+        global(980, F::RestoreType), global(984, F::DumpType), global(1392, F::Fps), global(1412, F::SoundFreq);
+        global(1416, F::SoundMode), global(1420, F::GraphMode), global(1424, F::FullScreen), global(1636, F::AlphaSteps);
+    }
 }
 
 int32_t Vm::get_field(Instance& i, Field f) {
@@ -383,6 +419,7 @@ int32_t Vm::get_global_field(uint32_t offset, Field f) {
         case Field::FileinfoSize: return fx::fileinfo.size;
         case Field::FileinfoCreated: return text(2, "");
         case Field::FileinfoModified: return text(3, "");
+        case Field::Fading: return fx::fading() ? 1 : 0;
         default: return 0;
     }
 }
@@ -419,8 +456,9 @@ void Vm::set_global_field(uint32_t offset, Field f, int32_t v) {
         case Field::TextZ: fx::text_z = v; break;
         case Field::Ascii: fx::ascii = v; break;
         case Field::ScanCode: fx::scan_code = v; break;
-        case Field::RestoreType: fx::restore_type = v; break;
-        case Field::DumpType: fx::dump_type = v; break;
+        // Fénix 0.83 drew the whole screen every frame (no dirty zones), whatever these said.
+        case Field::RestoreType: fx::restore_type = dcb_.version < 0x0100 ? 1 : v; break;
+        case Field::DumpType: fx::dump_type = dcb_.version < 0x0100 ? 1 : v; break;
         case Field::Fps: fx::fps = v; break;
         case Field::GraphMode: fx::graph_mode = v; break;
         case Field::AlphaSteps: fx::alpha_steps = v; break;
@@ -469,6 +507,8 @@ void Vm::start(const std::vector<std::string>& args) {
         if (dcb_.name_of(v.id) == "ARGV") argv_at = v.offset;
         if (dcb_.name_of(v.id) == "ARGC") argc_at = v.offset;
     }
+    if (dcb_.glovars.empty()) argc_at = 1428, argv_at = 1432;  // 0.83's fixed places
+    if (dcb_.version < 0x0100) fx::restore_type = fx::dump_type = 1;  // whole frames, as 0.83 drew
     const size_t n = std::min<size_t>(args.size(), 32);
     for (size_t k = 0; k < n && argv_at; ++k)
         set_global32(argv_at + static_cast<uint32_t>(4 * k), strings.make(args[k]));

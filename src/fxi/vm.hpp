@@ -145,6 +145,7 @@ private:
     int32_t get_global_field(uint32_t offset, Field f);
     void set_global_field(uint32_t offset, Field f, int32_t v);
     void map_fields();
+    void map_fixed_fields();
     TypeDef type_at(uint32_t address);
     size_t save_type(std::vector<uint8_t>& out, uint32_t address, const TypeDef& t);
     size_t load_type(const std::vector<uint8_t>& in, size_t& pos, uint32_t address, const TypeDef& t);

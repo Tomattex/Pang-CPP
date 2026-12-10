@@ -151,6 +151,7 @@ public:
     void unload_fpg(int file);
     // A loose PNG/JPG as a Fénix map (see image_to_fenix_pixel()).
     int load_image(std::string_view fenix_path);  // graph code, 0 on error
+    int load_map(std::string_view fenix_path);    // a .map/.m16 file; graph code, 0 on error
     int new_map(int width, int height);
     int add_map(std::unique_ptr<Map> map);  // into the system library
     void unload_map(int file, int graph);
@@ -184,6 +185,7 @@ int load_fpg(std::string_view path);
 void unload_fpg(int file);
 int load_png(std::string_view path);
 int load_image(std::string_view path);
+int load_map(std::string_view path);
 int new_map(int width, int height, int depth = 16);
 void unload_map(int file, int graph);
 int graphic_info(int file, int graph, int info);

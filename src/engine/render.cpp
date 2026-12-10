@@ -732,6 +732,51 @@ void window_to_logical(float wx, float wy, float& lx, float& ly) {
     if (!g_renderer || !SDL_RenderCoordinatesFromWindow(g_renderer, wx, wy, &lx, &ly)) lx = wx, ly = wy;
 }
 
+// --- FADE() --------------------------------------------------------------------------------
+// Fénix's gr_fade_init()/gr_fade_step(): over 64 steps the colours go to a
+// percentage (0 black, 100 as they are, 200 white), applied to the screen
+// already drawn, and only while the fade goes on (gr_fade16()). PiX Pang 2.0
+// does not use it; the 2003 demos do.
+
+struct Fade {
+    bool on = false;
+    int inc = 0, step = 64;
+    int from[3] = {100, 100, 100}, to[3] = {100, 100, 100}, pos[3] = {100, 100, 100};
+} g_fade;
+
+uint32_t faded(uint32_t p, const uint16_t* rt, const uint16_t* gt, const uint16_t* bt) {
+    if (colors16()) {
+        const int v = argb_to_565(p | 0xff000000u);
+        const int c = rt[(v & 0xf800) >> 11] | gt[(v & 0x07e0) >> 6] | bt[v & 0x1f];
+        return c ? rgb565_to_argb(c) : 0xff000000u;
+    }
+    const auto ch = [](uint32_t c, int pct) {
+        return static_cast<uint32_t>(pct <= 100 ? int(c) * pct / 100 : int(c) + (255 - int(c)) * (pct - 100) / 100);
+    };
+    return 0xff000000u | ch((p >> 16) & 0xff, g_fade.pos[0]) << 16 | ch((p >> 8) & 0xff, g_fade.pos[1]) << 8 |
+           ch(p & 0xff, g_fade.pos[2]);
+}
+
+void fade_step() {
+    Fade& f = g_fade;
+    f.step += f.inc;
+    if (f.step < 0) f.step = 0, f.on = false;
+    if (f.step >= 64) f.step = 64, f.on = false;
+    for (int k = 0; k < 3; ++k) f.pos[k] = (f.to[k] * f.step + f.from[k] * (64 - f.step)) / 64;
+    if ((f.step + f.inc < 0 || f.step + f.inc > 64) && f.pos[0] == 100 && f.pos[1] == 100 && f.pos[2] == 100)
+        f.on = false;
+    // The 16-bit tables: 32 levels per component (green loses its lowest bit).
+    uint16_t rt[32], gt[32], bt[32];
+    for (int x = 0; x < 32; ++x) {
+        const int c = 8 * x + 7;
+        const auto level = [c](int pct) { return pct <= 100 ? c * pct / 100 : c + (255 - c) * (pct - 100) / 100; };
+        rt[x] = static_cast<uint16_t>((level(f.pos[0]) >> 3) << 11);
+        gt[x] = static_cast<uint16_t>((level(f.pos[1]) >> 2) << 5);
+        bt[x] = static_cast<uint16_t>(level(f.pos[2]) >> 3);
+    }
+    for (uint32_t& p : g_frame) p = faded(p, rt, gt, bt);
+}
+
 void draw_frame() {
     // A view of the game mirrored for the online guest is drawn whole, and so
     // is the first frame in a new look or after leaving that view.
@@ -740,6 +785,7 @@ void draw_frame() {
     if (mirrored != was_mirrored) was_mirrored = mirrored, g_background_dirty = true;
     if (g_look != colors16_generation()) g_look = colors16_generation(), g_background_dirty = true;
     compose(g_frame, mirrored ? 1 : restore_type, mirrored ? 1 : dump_type);
+    if (g_fade.on) fade_step();
     if (!g_screenshot_path.empty()) {
         save_screenshot(g_screenshot_path);
         g_screenshot_path.clear();
@@ -755,6 +801,7 @@ void set_mirror(Mirror m) { g_mirror = m; }
 const Mirror& mirror() { return g_mirror; }
 
 void reset() {
+    g_fade = {};
     reset_regions();
     reset_screen();
     g_scrolls = {};
@@ -785,4 +832,16 @@ void mark_process(const Process& p) { mark_box(p); }
 void update_process_box(Process& p) { update_box(p); }
 
 }  // namespace render
+
+void fade(int r, int g, int b, int speed) {
+    render::Fade& f = render::g_fade;
+    f.inc = speed;
+    f.step = 0;
+    f.on = true;
+    std::copy(f.pos, f.pos + 3, f.from);
+    f.to[0] = r, f.to[1] = g, f.to[2] = b;
+}
+
+bool fading() { return render::g_fade.on; }
+
 }  // namespace fx
