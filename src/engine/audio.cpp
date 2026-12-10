@@ -1,6 +1,6 @@
 // Sound effects and music, mixed by SDL3. Mirrors what Fénix 0.84 did with
 // SDL_mixer: 8 sound channels (a sound is dropped when all are busy), per-channel
-// panning, and one music track (OGG or XM).
+// panning, and one music track (OGG, XM, or IT/MOD/S3M through libxmp).
 #include "engine/audio.hpp"
 
 #include <SDL3/SDL.h>
@@ -13,6 +13,8 @@
 #include <vector>
 
 #include "engine/files.hpp"
+
+#include <xmp.h>
 
 // stb_vorbis is compiled in stb_impl.cpp; only its declarations are needed here.
 #define STB_VORBIS_HEADER_ONLY
@@ -48,7 +50,7 @@ struct Channel {
     float left = 1, right = 1;
 };
 
-enum class SongType { Ogg, Xm };
+enum class SongType { Ogg, Xm, Module };
 
 struct Song {
     SongType type;
@@ -62,6 +64,7 @@ struct Music {
     const Song* song = nullptr;
     stb_vorbis* ogg = nullptr;
     jar_xm_context_t* xm = nullptr;
+    xmp_context module = nullptr;
     int channels = 2;
     int rate = kRate;  // of the decoded frames
     int loops = 0;
@@ -148,11 +151,28 @@ void SDLCALL channel_callback(void* userdata, SDL_AudioStream* stream, int addit
 
 // --- Music -----------------------------------------------------------------------------------
 
+// The module player set up as SDL_mixer 1.2 set up MikMod for Fénix: no
+// interpolation, full stereo separation, master volume 96 of 128; the song
+// stops at its end (wrap = loop = 0) and the music loop starts it again.
+bool start_module() {
+    if (xmp_start_player(g_music.module, kRate, 0) != 0) return false;
+    xmp_set_player(g_music.module, XMP_PLAYER_INTERP, XMP_INTERP_NEAREST);
+    xmp_set_player(g_music.module, XMP_PLAYER_MIX, 100);
+    xmp_set_player(g_music.module, XMP_PLAYER_VOLUME, 75);
+    return true;
+}
+
 void close_music_decoders() {
     if (g_music.ogg) stb_vorbis_close(g_music.ogg);
     if (g_music.xm) jar_xm_free_context(g_music.xm);
+    if (g_music.module) {
+        xmp_end_player(g_music.module);
+        xmp_release_module(g_music.module);
+        xmp_free_context(g_music.module);
+    }
     g_music.ogg = nullptr;
     g_music.xm = nullptr;
+    g_music.module = nullptr;
 }
 
 // Decodes up to `frames` frames into `out` (channels per frame = g_music.channels).
@@ -164,6 +184,13 @@ int decode_music(float* out, int frames) {
         jar_xm_generate_samples(g_music.xm, out, static_cast<size_t>(frames));
         return frames;
     }
+    if (g_music.module) {
+        int16_t pcm[1024 * 2];
+        frames = std::min(frames, 1024);
+        if (xmp_play_buffer(g_music.module, pcm, frames * 4, 1) != 0) return 0;  // reached its end
+        for (int i = 0; i < frames * 2; ++i) out[i] = pcm[i] / 32768.0f;
+        return frames;
+    }
     return 0;
 }
 
@@ -172,6 +199,10 @@ bool restart_music() {
     if (g_music.xm) {
         g_music.xm_loops_seen = jar_xm_get_loop_count(g_music.xm);  // the module restarts by itself
         return true;
+    }
+    if (g_music.module) {
+        xmp_end_player(g_music.module);
+        return start_module();
     }
     return false;
 }
@@ -289,6 +320,7 @@ int load_song(std::string_view path) {
     SongType type;
     if (ext == ".ogg") type = SongType::Ogg;
     else if (ext == ".xm") type = SongType::Xm;
+    else if (ext == ".it" || ext == ".mod" || ext == ".s3m") type = SongType::Module;
     else {
         SDL_Log("load_song: formato no soportado: %s", file.string().c_str());
         return -1;
@@ -330,6 +362,21 @@ void play_song(int song, int loops) {
         const stb_vorbis_info info = stb_vorbis_get_info(g_music.ogg);
         channels = std::clamp(info.channels, 1, 2);
         rate = sdl12_played_rate(static_cast<int>(info.sample_rate));
+    } else if (s.type == SongType::Module) {
+        g_music.module = xmp_create_context();
+        if (!g_music.module || xmp_load_module_from_memory(g_music.module, s.data->data(), static_cast<long>(s.data->size())) != 0) {
+            if (g_music.module) xmp_free_context(g_music.module);
+            g_music.module = nullptr;
+            SDL_Log("play_song: modulo no valido");
+            return;
+        }
+        if (!start_module()) {
+            xmp_release_module(g_music.module);
+            xmp_free_context(g_music.module);
+            g_music.module = nullptr;
+            SDL_Log("play_song: no se pudo empezar el modulo");
+            return;
+        }
     } else {
         if (jar_xm_create_context_safe(&g_music.xm, reinterpret_cast<const char*>(s.data->data()), s.data->size(),
                                        kRate) != 0) {

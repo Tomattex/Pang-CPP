@@ -341,6 +341,16 @@ void test_audio() {
         CHECK(!is_playing_song());
     }
     CHECK(load_song("cd-ogg/creditos.it") == -1);  // missing in the game, like in the original
+    // Impulse Tracker music of the older versions (versiones/, when there).
+    if (file_exists("versiones/PiX Pang 1.0/cosas/music5.iT")) {
+        const int id = load_song("versiones/PiX Pang 1.0/cosas/music5.iT");
+        CHECK(id > 0);
+        play_song(id, 0);
+        SDL_Delay(300);
+        CHECK(is_playing_song());
+        stop_song();
+        std::puts("  music5.iT: ok");
+    }
 
     // 20.ogg (stage clear) is 48 kHz: 178176 samples, 3.71 s. SDL 1.2 did not
     // resample it to the 44.1 kHz mixer, so in the original it lasts 4.04 s.

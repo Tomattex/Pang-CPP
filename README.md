@@ -24,7 +24,7 @@ git clone https://github.com/cherryh4ck/Pang-CPP.git port
 | `src/fxi/` | Intérprete de Fénix 0.83/0.84 para las versiones anteriores (`.dcb`) |
 | `src/tools/fxview.cpp` | Visor de FPG y fuentes, y sandbox del runtime |
 | `src/tests/fxtest.cpp` | Tests de semántica del runtime (planificador, colisiones, strings) |
-| `third_party/` | `stb_image`, `stb_image_write`, `stb_vorbis` (dominio público) y `jar_xm` (WTFPL) |
+| `third_party/` | `stb_image`, `stb_image_write`, `stb_vorbis` (dominio público) y `jar_xm` (WTFPL); SDL3 y libxmp-lite (MIT, música `.it`) se bajan al configurar |
 | `TRADUCCION.md` | Reglas para traducir procesos de Fénix a C++ |
 
 ## Compilar (Windows)
@@ -130,9 +130,11 @@ pixpang-fxi.exe "versiones\PiX Pang 1.6d\pixpang.dcb" [--window] [--colores16]
   Fénix 0.83/0.84: 1.0, 1.5, 1.6b, 1.6c, 1.6d y PiX Super Pang 2.0.
 - **Fuentes FNX**: las de 1.0 a 1.6c y Super Pang son de 1 bit; se pintan con el color del
   texto y, como en Fénix, leen el texto como DOS (`dos_to_win`).
-- **Falta**: la música `.it` (1.0 y Super Pang suenan sin música), las demos 0.6 (sus
-  instaladores no guardan los nombres de los archivos) y las 2.1 (Fénix 0.93 y BennuGD usan
-  otro formato de `.dcb`).
+- **Música `.it`** (la de los jefes de la 1.0): con libxmp-lite, configurada como SDL_mixer
+  configuraba MikMod para Fénix (sin interpolación, separación estéreo completa, volumen
+  general 96/128, la canción termina al final y la vuelta la empieza de nuevo).
+- **Falta**: las demos 0.6 (sus instaladores no guardan los nombres de los archivos) y las 2.1
+  (Fénix 0.93 y BennuGD usan otro formato de `.dcb`).
 
 ## Colores de 16 bits (agregado del port)
 

@@ -54,6 +54,16 @@ FetchContent_Declare(SDL3
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(SDL3)
 
+# Impulse Tracker music (.it), as SDL_mixer played it with MikMod: the older
+# PiX Pangs use it. libxmp-lite (MIT) also reads MOD and S3M.
+set(BUILD_STATIC ON CACHE BOOL "" FORCE)
+set(BUILD_SHARED OFF CACHE BOOL "" FORCE)
+FetchContent_Declare(libxmp_lite
+    URL https://github.com/libxmp/libxmp/releases/download/libxmp-4.7.4/libxmp-lite-4.7.4.tar.gz
+    URL_HASH SHA256=d4b6108b6e8c7ecc106403bc4bab28fb46686867a7b5247567371ad557634c12
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(libxmp_lite)
+
 # --- Fénix-compatible runtime ------------------------------------------------
 add_library(fxrt STATIC
     src/engine/stb_impl.cpp
@@ -79,7 +89,7 @@ add_library(fxrt STATIC
 )
 target_include_directories(fxrt PUBLIC src)
 target_include_directories(fxrt SYSTEM PRIVATE third_party/stb third_party/jar_xm)
-target_link_libraries(fxrt PUBLIC SDL3::SDL3-static)
+target_link_libraries(fxrt PUBLIC SDL3::SDL3-static PRIVATE xmp_lite_static)
 if(WIN32)
     target_link_libraries(fxrt PUBLIC ws2_32 iphlpapi)
 endif()
