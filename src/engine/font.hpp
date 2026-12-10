@@ -86,11 +86,14 @@ public:
     void unload(int id);
     void release_textures();
     void reset();  // only the system font, and no palette chosen yet
+    // Fénix 0.93 (PiX Pang 2.1) colours each 8-bit font with its own palette.
+    void set_own_palettes(bool on) { own_palettes_ = on; }
 
 private:
     std::vector<std::unique_ptr<Font>> fonts_;
     uint32_t palette_[256] = {};
     bool has_palette_ = false;
+    bool own_palettes_ = false;
 };
 
 Fonts& fonts();

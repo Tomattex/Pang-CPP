@@ -347,7 +347,10 @@ int Fonts::load(std::string_view fenix_path) {
     // Only the first palette loaded counts. PiX Pang's FPGs are 16-bit and carry
     // none, so the first font's palette colours every other font.
     if (data && !has_palette_) has_palette_ = Font::read_palette(*data, palette_);
-    auto font = data ? Font::load_fnt(*data, has_palette_ ? palette_ : nullptr) : nullptr;
+    uint32_t own[256];
+    const uint32_t* palette = has_palette_ ? palette_ : nullptr;
+    if (data && own_palettes_) palette = Font::read_palette(*data, own) ? own : nullptr;
+    auto font = data ? Font::load_fnt(*data, palette) : nullptr;
     if (!font) {
         SDL_Log("load_fnt: no se pudo cargar %s", path.string().c_str());
         return -1;

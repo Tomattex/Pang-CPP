@@ -17,7 +17,14 @@
 // - As in Fénix, all instances share one stack. A process stops at the end of
 //   a statement once it is killed, asleep or frozen, but only when the stack is
 //   empty: a process called in the middle of an expression never does.
+//
+// Fénix 0.92/0.93 (PiX Pang 2.1) numbers the instructions differently; its code
+// is rewritten into 0.84's at the start. It also changed two things the loop
+// knows about: a process stops as soon as it is killed, wherever it is (and
+// only then: asleep or frozen it goes on until FRAME), and one that uses no
+// FRAME, locals or publics is not an instance but runs inside its caller.
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <string>
 #include <vector>
@@ -64,6 +71,7 @@ public:
     int collision_with(int other) { return collision(other); }
     int collision_with(fx::TypeId t) { return collision(t); }
     int next_of(fx::TypeId t) { return get_id(t); }
+    int next_any();  // get_id(0): every instance in turn, of any type
     void alone() { let_me_alone(); }
 
     std::vector<uint8_t> locals, privates;
@@ -76,10 +84,23 @@ private:
     enum class Stop { Frame, End };
     Stop execute(int& percent);
 
+    // A process called in place (0x0600): its code runs in this instance, with
+    // its privates in a slot of their own; back to `pc` and `sp` at the end.
+    struct Call {
+        int proc;
+        int slot;
+        std::vector<uint8_t> privates;
+        size_t pc, sp;
+        bool value;  // CALL (wants the result) and not PROC
+    };
+    void leave_call();
+
     Vm& vm_;
     int proc_;
     int slot_;
     size_t pc_ = 0;
+    int id_scan_ = 0;  // ID_SCAN, get_id(0)'s place; from 0 again each time the code runs
+    std::deque<Call> calls_;  // a deque: the slots point at `privates`
 };
 
 class Vm {
@@ -106,8 +127,9 @@ public:
     uint32_t local_address(const Instance& i, uint32_t offset) const {
         return kLocalBase + (static_cast<uint32_t>(i.slot()) << kSlotBits) + offset;
     }
-    uint32_t private_address(const Instance& i, uint32_t offset) const {
-        return kPrivateBase + (static_cast<uint32_t>(i.slot()) << kSlotBits) + offset;
+    uint32_t private_address(const Instance& i, uint32_t offset) const { return private_address(i.slot(), offset); }
+    uint32_t private_address(int slot, uint32_t offset) const {
+        return kPrivateBase + (static_cast<uint32_t>(slot) << kSlotBits) + offset;
     }
     int32_t read32(uint32_t address);
     void write32(uint32_t address, int32_t value);
@@ -137,7 +159,13 @@ private:
     enum class Field : uint8_t;
     struct GlobalString;
 
-    int take_slot(Instance* i);
+    // A slot's memory: an instance's locals and privates, or only the
+    // privates of a call in place (instance nullptr).
+    struct Slot {
+        Instance* instance = nullptr;
+        std::vector<uint8_t>* privates = nullptr;
+    };
+    int take_slot(Instance* i, std::vector<uint8_t>* privates);
     void free_slot(int slot);
     uint8_t* raw(uint32_t address, size_t width);
     int32_t get_field(Instance& i, Field f);
@@ -151,8 +179,9 @@ private:
     size_t load_type(const std::vector<uint8_t>& in, size_t& pos, uint32_t address, const TypeDef& t);
 
     Dcb dcb_;
+    bool v0600_;  // Fénix 0.92/0.93's semantics (see the top)
     std::vector<uint8_t> globals_;
-    std::vector<Instance*> slots_;
+    std::vector<Slot> slots_;
     std::vector<int> free_slots_;
     std::vector<Field> local_fields_;   // per dword of the locals
     std::vector<Field> global_fields_;  // per dword of the globals

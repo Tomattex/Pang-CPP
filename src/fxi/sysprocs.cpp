@@ -6,18 +6,24 @@
 #include <SDL3/SDL.h>
 
 #include <cstdlib>
+#include <filesystem>
+#include <regex>
 #include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "engine/fenix.hpp"
+#include "engine/files.hpp"
+#include "engine/graphics.hpp"
+#include "engine/input.hpp"
 #include "fxi/vm.hpp"
 
 namespace fxi {
 namespace {
 
-// fxi 0.84's table (the same in PiX Pang 1.0, 1.5 and 2.0's interpreters) and
-// 0.83's (the 2003 demos'): the same functions, numbered differently.
+// fxi 0.84's table (the same in PiX Pang 1.0, 1.5 and 2.0's interpreters),
+// 0.83's (the 2003 demos') and 0.93's (2.1's): the same functions, numbered
+// differently, and some more in 0.93.
 struct Entry {
     int code;
     const char* name;
@@ -28,6 +34,9 @@ constexpr Entry kTable084[] = {
 };
 constexpr Entry kTable083[] = {
 #include "fxi/sysprocs083.inc"
+};
+constexpr Entry kTable093[] = {
+#include "fxi/sysprocs093.inc"
 };
 
 constexpr int kFirstInstance = 65537;
@@ -42,6 +51,25 @@ void set_mode(int w, int h, int depth) {
 const std::string& text(Vm& vm, int32_t id) { return vm.strings.get(id); }
 std::string utf8(Vm& vm, int32_t id) { return to_utf8(vm.strings.get(id)); }
 int32_t new_string(Vm& vm, std::string latin1) { return vm.strings.make_used(std::move(latin1)); }
+
+// Fénix 0.92's directory functions work on the real current directory, which
+// is also where the game's relative paths start (the data directory here).
+std::filesystem::path native(Vm& vm, int32_t id) {
+    const std::string u = utf8(vm, id);
+    return std::filesystem::path(std::u8string(u.begin(), u.end()));
+}
+
+int32_t change_dir(Vm& vm, int32_t id) {
+    std::error_code ec;
+    std::filesystem::current_path(native(vm, id), ec);
+    if (ec) return -1;
+    fx::set_data_dir(std::filesystem::current_path(ec));
+    return 0;
+}
+
+// The joystick functions that take a joystick number: -1 when it is not there.
+// The runtime reads the first one only, which is the one 2.1 asks for.
+int32_t joy(int n, int32_t value) { return n == 0 && fx::number_joy() > 0 ? value : -1; }
 
 // string_substr() of 0.83b.
 std::string substr(const std::string& s, int first, int last) {
@@ -71,7 +99,8 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
         {"GET_DISTY(II)", [](Vm&, Instance&, int32_t* a) { return fx::get_disty(a[0], a[1]); }},
         {"GET_ID(I)",
          [](Vm& vm, Instance& self, int32_t* a) {
-             if (a[0] <= 0 || static_cast<size_t>(a[0]) >= vm.dcb().procs.size()) return 0;
+             if (a[0] == 0) return self.next_any();
+             if (a[0] < 0 || static_cast<size_t>(a[0]) >= vm.dcb().procs.size()) return 0;
              return self.next_of(vm.type_of(a[0]));
          }},
         {"COLLISION(I)",
@@ -106,6 +135,9 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
         {"KEY(I)", [](Vm&, Instance&, int32_t* a) { return fx::key(a[0]) ? 1 : 0; }},
         {"GET_JOY_BUTTON(I)", [](Vm&, Instance&, int32_t* a) { return fx::get_joy_button(a[0]) ? 1 : 0; }},
         {"GET_JOY_POSITION(I)", [](Vm&, Instance&, int32_t* a) { return fx::get_joy_position(a[0]); }},
+        {"NUMBER_JOY()", [](Vm&, Instance&, int32_t*) { return fx::number_joy(); }},
+        {"GET_JOY_BUTTON(II)", [](Vm&, Instance&, int32_t* a) { return joy(a[0], fx::get_joy_button(a[1]) ? 1 : 0); }},
+        {"GET_JOY_POSITION(II)", [](Vm&, Instance&, int32_t* a) { return joy(a[0], fx::get_joy_position(a[1])); }},
         {"SELECT_JOY(I)", [](Vm&, Instance&, int32_t* a) { fx::select_joy(a[0]); return 1; }},
 
         // --- Screen and graphics ---
@@ -124,6 +156,13 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
         {"FADE_ON()", [](Vm&, Instance&, int32_t*) { fx::fade(100, 100, 100, 16); return 1; }},
         {"NEW_MAP(III)", [](Vm&, Instance&, int32_t* a) { return fx::new_map(a[0], a[1], a[2]); }},
         {"GRAPHIC_INFO(III)", [](Vm&, Instance&, int32_t* a) { return fx::graphic_info(a[0], a[1], a[2]); }},
+        {"SET_CENTER(IIII)",
+         [](Vm&, Instance&, int32_t* a) {
+             fx::Map* m = fx::graphics().get(a[0], a[1]);
+             if (!m) return -1;
+             m->set_control_point(0, {a[2], a[3]});
+             return 1;
+         }},
         {"MAP_GET_PIXEL(IIII)", [](Vm&, Instance&, int32_t* a) { return fx::map_get_pixel(a[0], a[1], a[2], a[3]); }},
         {"MAP_BLOCK_COPY(IIIIIIIIII)",
          [](Vm&, Instance&, int32_t* a) {
@@ -208,9 +247,92 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
              const std::vector<uint8_t> data = vm.save_bytes(static_cast<uint32_t>(a[1]), static_cast<uint32_t>(a[2]), a[3]);
              return static_cast<int32_t>(fx::fwrite(a[0], data.data(), data.size()));
          }},
-        {"FGETS(I)", [](Vm& vm, Instance&, int32_t* a) { return new_string(vm, to_latin1(fx::fgets(a[0]))); }},
+        {"FGETS(I)",
+         [](Vm& vm, Instance&, int32_t* a) {
+             if (vm.dcb().version < 0x0600) return new_string(vm, to_latin1(fx::fgets(a[0])));
+             // 0.92's file_gets(): a backslash goes ("\n" makes a newline) and
+             // the line ends before its '\n'. The CR before it goes too: 2.1's
+             // interpreter (0.93) shows no trace of it.
+             std::string raw = fx::read_line(a[0]);
+             if (raw.ends_with("\r\n")) raw.erase(raw.size() - 2, 1);
+             std::string line;
+             for (size_t k = 0; k < raw.size(); ++k) {
+                 if (raw[k] == '\\') {
+                     if (k + 1 < raw.size()) line.push_back(raw[k + 1] == 'n' ? '\n' : raw[k + 1]);
+                     ++k;
+                 } else if (raw[k] == '\n') {
+                     break;
+                 } else {
+                     line.push_back(raw[k]);
+                 }
+             }
+             return new_string(vm, line);
+         }},
         {"FILE_EXISTS(S)", [](Vm& vm, Instance&, int32_t* a) { return fx::file_exists(utf8(vm, a[0])) ? 1 : 0; }},
-        {"MKDIR(S)", [](Vm& vm, Instance&, int32_t* a) { return fx::mkdir(utf8(vm, a[0])) ? 1 : 0; }},
+        {"MKDIR(S)",
+         [](Vm& vm, Instance&, int32_t* a) {
+             const bool ok = fx::mkdir(utf8(vm, a[0]));
+             return vm.dcb().version >= 0x0600 ? (ok ? 0 : -1) : (ok ? 1 : 0);  // 0.92: mkdir()'s own result
+         }},
+        {"CD()",
+         [](Vm& vm, Instance&, int32_t*) {
+             std::error_code ec;
+             const auto u = std::filesystem::current_path(ec).u8string();
+             return new_string(vm, to_latin1(std::string(u.begin(), u.end())));
+         }},
+        {"CD(S)", [](Vm& vm, Instance&, int32_t* a) { return change_dir(vm, a[0]); }},
+        {"CHDIR(S)", [](Vm& vm, Instance&, int32_t* a) { return change_dir(vm, a[0]); }},
+        {"GETENV(S)",
+         [](Vm& vm, Instance&, int32_t* a) {
+             const char* e = SDL_getenv(text(vm, a[0]).c_str());
+             return new_string(vm, e ? to_latin1(e) : std::string());
+         }},
+        {"SPLIT(SSPI)",
+         [](Vm& vm, Instance&, int32_t* a) {
+             // fxi_split(): the pieces between matches, the last one the rest.
+             std::regex re;
+             try {
+                 re = std::regex(text(vm, a[0]), std::regex::extended);
+             } catch (const std::regex_error&) {
+                 return 0;
+             }
+             const std::string str = text(vm, a[1]);
+             uint32_t out = static_cast<uint32_t>(a[2]);
+             int room = a[3], count = 0;
+             size_t last = 0;
+             const auto put = [&](std::string piece) {
+                 vm.write32(out, new_string(vm, std::move(piece)));
+                 out += 4, ++count, --room;
+             };
+             for (std::smatch m; last <= str.size();) {
+                 if (!std::regex_search(str.begin() + static_cast<ptrdiff_t>(last), str.end(), m, re)) break;
+                 const size_t pos = last + static_cast<size_t>(m.position(0));
+                 put(str.substr(last, pos - last));
+                 if (room == 0) break;
+                 last = pos + static_cast<size_t>(m.length(0));
+                 if (last == pos) ++last;
+             }
+             if (room > 0) put(last < str.size() ? str.substr(last) : std::string());
+             return count;
+         }},
+        {"MEMCOPY(PPI)",
+         [](Vm& vm, Instance&, int32_t* a) {
+             // memmove(): byte by byte, backwards when the target is further on.
+             const uint32_t to = static_cast<uint32_t>(a[0]), from = static_cast<uint32_t>(a[1]);
+             const int n = a[2];
+             if (to > from)
+                 for (int k = n - 1; k >= 0; --k) vm.write8(to + k, vm.read8(from + k));
+             else
+                 for (int k = 0; k < n; ++k) vm.write8(to + k, vm.read8(from + k));
+             return 1;
+         }},
+        {"SHELL(S)",
+         [](Vm& vm, Instance&, int32_t* a) {
+             // exec.dll's: 2.1 only opens its forum's address with it.
+             const std::string what = utf8(vm, a[0]);
+             if (what.starts_with("http://") || what.starts_with("https://")) SDL_OpenURL(what.c_str());
+             return 0;
+         }},
         {"GLOB(S)", [](Vm& vm, Instance&, int32_t* a) { return new_string(vm, to_latin1(fx::glob(utf8(vm, a[0])))); }},
 
         // --- Sound ---
@@ -253,17 +375,27 @@ void add(int code, const char* name, const char* params) {
 void setup_sysprocs(const Vm& vm) {
     table().clear();
     by_code().clear();
-    table().reserve(std::size(kTable084) + 8);
+    table().reserve(std::size(kTable093) + 8);
+    const bool v0600 = vm.dcb().version >= 0x0600;
     if (vm.dcb().version < 0x0100)
         for (const Entry& e : kTable083) add(e.code, e.name, e.params);
-    else
+    else if (!v0600)
         for (const Entry& e : kTable084) add(e.code, e.name, e.params);
-    // Libraries take the codes after the interpreter's own, in import order.
-    int next = 0x19f;
+    else
+        for (const Entry& e : kTable093) add(e.code, e.name, e.params);
+    // Libraries take the codes after the interpreter's own, in import order
+    // (and in the order their RegisterFunctions() hands them over).
+    int next = v0600 ? 0x1cb : 0x19f;
     for (uint32_t lib : vm.dcb().imports) {
         std::string name = lib < vm.dcb().strings.size() ? vm.dcb().strings[lib] : "";
         for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         if (name.find("image") != std::string::npos) add(next++, "LOAD_IMAGE", "S");
+        if (name == "exec") {
+            next += 2;  // EXECCMDPIPE and EXECCMD, which 2.1 does not use
+            add(next++, "SHELL", "S");
+        }
+        // net.dll (2.1's old LAN game, only from the command line) is not
+        // here: its functions stay unknown.
     }
 }
 

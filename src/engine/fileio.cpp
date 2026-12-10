@@ -137,6 +137,18 @@ std::string fgets(int handle) {
     return latin1_to_utf8(out);
 }
 
+std::string read_line(int handle) {
+    auto it = g_files.find(handle);
+    if (it == g_files.end()) return {};
+    OpenFile& f = it->second;
+    std::string line;
+    while (f.pos < f.data.size()) {
+        line.push_back(static_cast<char>(f.data[f.pos++]));
+        if (line.back() == '\n') break;
+    }
+    return line;
+}
+
 size_t fwrite(int handle, const void* data, size_t size) {
     auto it = g_files.find(handle);
     if (it == g_files.end() || !it->second.writing) return 0;

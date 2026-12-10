@@ -45,10 +45,19 @@ void boot() {
     fxi::set_vm(std::make_unique<fxi::Vm>(std::move(*dcb)));
     fxi::setup_sysprocs(fxi::vm());
 
-    // ARGV: the interpreter, then what follows the DCB (fxi's main()).
+    // ARGV: the interpreter, then what follows the DCB (fxi's main()), but not
+    // the port's own options: 2.1 takes any argument for a LAN game to join.
+    static const std::vector<std::string> kWithValue = {"--shot", "--frames", "--keys", "--mouse", "--seed", "--winpos"};
+    static const std::vector<std::string> kAlone = {"--fast", "--paced", "--window", "--colores16"};
+    const auto has = [](const std::vector<std::string>& v, const std::string& a) {
+        return std::find(v.begin(), v.end(), a) != v.end();
+    };
     std::vector<std::string> args;
-    for (const std::string& a : fx::argv)
-        if (a != g_dcb) args.push_back(fxi::to_latin1(a));
+    for (size_t i = 0; i < fx::argv.size(); ++i) {
+        const std::string& a = fx::argv[i];
+        if (has(kWithValue, a)) ++i;
+        else if (a != g_dcb && !has(kAlone, a)) args.push_back(fxi::to_latin1(a));
+    }
     fxi::vm().start(args);
 }
 
@@ -65,7 +74,11 @@ int main(int argc, char** args) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "PiX Pang", "Uso: pixpang-fxi <juego.dcb>", nullptr);
         return 1;
     }
+    // The game's folder is where it runs, as when fxi was started there: its
+    // relative paths and Fénix 0.92's cd() start from it.
     fx::set_data_dir(fs::absolute(utf8_path(g_dcb)).parent_path());
+    std::error_code ec;
+    fs::current_path(fx::data_dir(), ec);
     fx::RunOptions options;
     options.title = "Fenix";
     return fx::run(argc, args, options, boot);

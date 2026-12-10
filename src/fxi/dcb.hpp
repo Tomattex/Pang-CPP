@@ -1,7 +1,8 @@
 #pragma once
 // A compiled Fénix program (.dcb), as Fénix 0.83/0.84 write them (versions
-// 0x0000 and 0x0100: every PiX Pang from the 2003 demos to 2.0). Read once and
-// then only looked at by the interpreter (vm.hpp).
+// 0x0000 and 0x0100: every PiX Pang from the 2003 demos to 2.0) and 0.92/0.93
+// (0x0600: PiX Pang 2.1). Read once and then only looked at by the
+// interpreter (vm.hpp), which reads 0x0600 code translated to 0.84's opcodes.
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -39,8 +40,13 @@ struct Var {
     uint32_t varspace = 0;
 };
 
+// ProcDef::flags (0x0600): what the compiler saw the process use. One that
+// uses none of FRAME, locals or publics is called in place, without an instance.
+inline constexpr uint32_t kUsesFrame = 0x01, kUsesLocals = 0x02, kFunction = 0x04, kUsesPublics = 0x08;
+
 struct ProcDef {
     std::string name;
+    uint32_t flags = kUsesFrame | kUsesLocals;  // 0x0000/0x0100: always an instance
     int params = 0;  // the first `params` dwords of the private data
     std::vector<int32_t> code;
     std::vector<uint8_t> privates;   // their values at the start

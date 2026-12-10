@@ -1,11 +1,13 @@
 // The bytecode interpreter (see vm.hpp).
 #include "fxi/vm.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -24,7 +26,7 @@ namespace fxi {
 namespace {
 
 enum : int32_t {
-    MN_WORD = 0x100, MN_BYTE = 0x200, MN_STRING = 0x300, MN_FLOAT = 0x400,
+    MN_WORD = 0x100, MN_BYTE = 0x200, MN_STRING = 0x300, MN_FLOAT = 0x400, MN_UNSIGNED = 0x800,
     MN_END = 0x00, MN_RETURN = 0x01, MN_FRAME = 0x02, MN_DUP = 0x03, MN_PUSH = 0x84, MN_POP = 0x05,
     MN_SWITCH = 0x06, MN_CASE = 0x07, MN_CASE_R = 0x08, MN_CALL = 0x89, MN_SYSCALL = 0x8A, MN_PROC = 0x8B,
     MN_SYSPROC = 0x8C, MN_CLONE = 0x8D, MN_TYPE = 0x8E, MN_DEBUG = 0x0F, MN_INDEX = 0x90, MN_ARRAY = 0x91,
@@ -38,7 +40,64 @@ enum : int32_t {
     MN_VARROR = 0x3E, MN_VARROL = 0x3F, MN_CHRSTR = 0x41, MN_INT2STR = 0xC2, MN_FLOAT2STR = 0xC3,
     MN_CHR2STR = 0xC4, MN_LETNP = 0x45, MN_INT2FLOAT = 0xD0, MN_FLOAT2INT = 0xD1, MN_POINTER2STR = 0xF5,
     MN_POINTER2BOL = 0xF6, MN_STR2INT = 0xF7, MN_STR2FLOAT = 0xF8, MN_SENTENCE = 0xFF,
+    // Only in 0.92/0.93 (numbers of this file's own): logical NOT, AND, OR and
+    // XOR (0.84's work on bits, as 0.92's BNOT...), jumps that test the whole
+    // value (0.84's look at bit 0) and the two that keep it on the stack.
+    MN_LNOT = 0x46, MN_LAND = 0x47, MN_LOR = 0x48, MN_LXOR = 0x49,
+    MN_JZ = 0xCA, MN_JNZ = 0xCB, MN_JTFALSE = 0xCC, MN_JTTRUE = 0xCD,
 };
+
+// A Fénix 0.92/0.93 instruction (DCB 0x0600) as one of the above: the same up
+// to JTRUE, two places further on from NEG to LETNP, with the differences
+// above. Sizes and signs follow 0.92's i_main.c, which reads words and bytes
+// signed unless MN_UNSIGNED says otherwise; what this loop would read
+// differently (or does not have) gets a number no case takes.
+int32_t from_0600(int32_t op) {
+    constexpr int32_t kNone = 0x10000;
+    const int32_t base = op & 0x7f, type = op & 0x700;
+    const bool uns = (op & MN_UNSIGNED) != 0;
+    switch (base) {
+        case 0x1c: return MN_JZ;
+        case 0x1d: return MN_JNZ;
+        case 0x1e: return MN_JTFALSE;
+        case 0x1f: return MN_JTTRUE;
+        case 0x20: return MN_JNOCASE;
+        case 0x22: return type == MN_FLOAT ? MN_NOT | MN_FLOAT : MN_LNOT;
+        case 0x2a: return MN_LAND;
+        case 0x2b: return MN_LOR;
+        case 0x2c: return MN_LXOR;
+        case 0x48: return MN_NOT;
+        case 0x49: return MN_AND;
+        case 0x4a: return MN_OR;
+        case 0x4b: return MN_XOR;
+    }
+    int32_t b84;
+    if (base <= 0x1b) b84 = base;
+    else if ((base >= 0x21 && base <= 0x41) || (base >= 0x43 && base <= 0x47)) b84 = base - 2;
+    else if (base == 0x50 || base == 0x51 || (base >= 0x75 && base <= 0x78) || base == 0x7f) b84 = base;
+    else return kNone | op;
+    const int32_t out = b84 | (op & 0x780), k = out & 0xff, plain = out & ~MN_UNSIGNED;
+    if (!uns && type != MN_WORD && type != MN_BYTE) return out;
+    const auto is = [k](std::initializer_list<int32_t> l) { return std::find(l.begin(), l.end(), k) != l.end(); };
+    if (is({MN_PUSH, MN_POP, MN_INDEX, MN_ARRAY, MN_PRIVATE, MN_LOCAL, MN_GLOBAL, MN_REMOTE, MN_LET, MN_LETNP, MN_INC,
+            MN_DEC}))
+        return plain;  // addresses and stores: no sign
+    if (type == MN_WORD) {
+        if (k == MN_PTR || k == MN_GET_REMOTE) return plain;  // signed and unsigned there as here
+        if (is({MN_GET_PRIV, MN_GET_LOCAL, MN_GET_GLOBAL})) return uns ? plain : kNone | op;
+        if (!uns && is({MN_POSTINC, MN_POSTDEC, MN_VARADD, MN_VARSUB, MN_VARMUL, MN_VARDIV, MN_VARMOD, MN_VAROR,
+                        MN_VARXOR, MN_VARAND, MN_VARROR, MN_VARROL}))
+            return out;
+        return kNone | op;
+    }
+    if (type == MN_BYTE) return uns ? plain : kNone | op;  // unsigned here
+    if (is({MN_GT, MN_LT, MN_GTE, MN_LTE})) return out;
+    if (is({MN_GET_PRIV, MN_GET_LOCAL, MN_GET_GLOBAL, MN_GET_REMOTE, MN_PTR, MN_ADD, MN_SUB, MN_MUL, MN_NEG, MN_EQ,
+            MN_NE, MN_POSTINC, MN_POSTDEC, MN_VARADD, MN_VARSUB, MN_VARMUL, MN_VAROR, MN_VARXOR, MN_VARAND,
+            MN_VARROL}))
+        return plain;
+    return kNone | op;
+}
 
 [[noreturn]] void fail(const std::string& what) { throw std::runtime_error(what); }
 
@@ -220,7 +279,7 @@ void flatten(const Dcb& dcb, const std::vector<Var>& vars, uint32_t base, const 
 void Vm::map_fields() {
     using F = Vm::Field;
     static const std::unordered_map<std::string, F> kLocals = {
-        {"RESERVED.PROCESS_ID", F::Id}, {"RESERVED.PROCESS_TYPE", F::Type}, {"RESERVED.STATUS", F::Status},
+        {"RESERVED.PROCESS_ID", F::Id}, {"ID", F::Id}, {"RESERVED.PROCESS_TYPE", F::Type}, {"RESERVED.STATUS", F::Status},
         {"RESERVED.BOX_X0", F::BoxX0}, {"RESERVED.BOX_Y0", F::BoxY0}, {"RESERVED.BOX_X1", F::BoxX1},
         {"RESERVED.BOX_Y1", F::BoxY1}, {"FATHER", F::Father}, {"SON", F::Son}, {"SMALLBRO", F::Smallbro},
         {"BIGBRO", F::Bigbro}, {"PRIORITY", F::Priority}, {"CTYPE", F::Ctype}, {"X", F::X}, {"Y", F::Y},
@@ -471,11 +530,18 @@ void Vm::set_global_field(uint32_t offset, Field f, int32_t v) {
 
 // --- The machine --------------------------------------------------------------------------
 
-Vm::Vm(Dcb dcb) : dcb_(std::move(dcb)) {
+Vm::Vm(Dcb dcb) : dcb_(std::move(dcb)), v0600_((dcb_.version & 0xff00) == 0x0600) {
+    if (v0600_)
+        for (ProcDef& p : dcb_.procs)
+            for (size_t k = 0; k < p.code.size();) {
+                const int32_t op = p.code[k];
+                p.code[k] = from_0600(op);
+                k += op & 0x80 ? 2 : 1;
+            }
     globals_ = dcb_.globals;
     globals_.resize(globals_.size() + 4);
     strings.load(dcb_.strings);
-    slots_.assign(kSlots, nullptr);
+    slots_.assign(kSlots, Slot{});
     stack.assign(16384, 0);
     map_fields();
     // The runtime's globals start as the program's (scroll z, text_z...).
@@ -501,14 +567,16 @@ Instance* Vm::instance(int id) const {
 }
 
 void Vm::start(const std::vector<std::string>& args) {
-    // ARGV[n] and ARGC, as fxi's main() fills them.
+    // ARGV[n] and ARGC, as fxi's main() fills them, and 0.92's FXI_OS (0: Windows).
     uint32_t argv_at = 0, argc_at = 0;
     for (const Var& v : dcb_.glovars) {
         if (dcb_.name_of(v.id) == "ARGV") argv_at = v.offset;
         if (dcb_.name_of(v.id) == "ARGC") argc_at = v.offset;
+        if (dcb_.name_of(v.id) == "FXI_OS") set_global32(v.offset, 0);
     }
     if (dcb_.glovars.empty()) argc_at = 1428, argv_at = 1432;  // 0.83's fixed places
     if (dcb_.version < 0x0100) fx::restore_type = fx::dump_type = 1;  // whole frames, as 0.83 drew
+    fx::fonts().set_own_palettes(v0600_);
     const size_t n = std::min<size_t>(args.size(), 32);
     for (size_t k = 0; k < n && argv_at; ++k)
         set_global32(argv_at + static_cast<uint32_t>(4 * k), strings.make(args[k]));
@@ -516,7 +584,7 @@ void Vm::start(const std::vector<std::string>& args) {
     fx::scheduler().create_as(std::make_unique<Instance>(*this, 0), type_of(0));
 }
 
-int Vm::take_slot(Instance* i) {
+int Vm::take_slot(Instance* i, std::vector<uint8_t>* privates) {
     int s;
     if (!free_slots_.empty()) {
         s = free_slots_.back();
@@ -526,12 +594,12 @@ int Vm::take_slot(Instance* i) {
         if (next >= static_cast<int>(kSlots)) fail("Demasiados procesos a la vez");
         s = next++;
     }
-    slots_[s] = i;
+    slots_[s] = {i, privates};
     return s;
 }
 
 void Vm::free_slot(int s) {
-    slots_[s] = nullptr;
+    slots_[s] = {};
     free_slots_.insert(free_slots_.begin(), s);  // the oldest free slot is taken first
 }
 
@@ -541,10 +609,10 @@ uint8_t* Vm::raw(uint32_t a, size_t width) {
     std::vector<uint8_t>* mem = nullptr;
     uint32_t off = 0;
     if (a >= kPrivateBase && a < kPrivateBase + (kSlots << kSlotBits)) {
-        if (Instance* i = slots_[(a - kPrivateBase) >> kSlotBits]) mem = &i->privates;
+        mem = slots_[(a - kPrivateBase) >> kSlotBits].privates;
         off = a & ((1u << kSlotBits) - 1);
     } else if (a >= kLocalBase && a < kLocalBase + (kSlots << kSlotBits)) {
-        if (Instance* i = slots_[(a - kLocalBase) >> kSlotBits]) mem = &i->locals;
+        if (Instance* i = slots_[(a - kLocalBase) >> kSlotBits].instance) mem = &i->locals;
         off = a & ((1u << kSlotBits) - 1);
     } else if (a >= kGlobalBase && a < kLocalBase) {
         mem = &globals_;
@@ -585,7 +653,7 @@ void Vm::set_global32(uint32_t off, int32_t v) {
 int32_t Vm::read32(uint32_t a) {
     const uint32_t off = a & ((1u << kSlotBits) - 1);
     if (a >= kLocalBase && a < kLocalBase + (kSlots << kSlotBits)) {
-        Instance* i = slots_[(a - kLocalBase) >> kSlotBits];
+        Instance* i = slots_[(a - kLocalBase) >> kSlotBits].instance;
         return i ? local32(*i, off) : 0;
     }
     if (a >= kGlobalBase && a < kLocalBase) return global32(a - kGlobalBase);
@@ -597,7 +665,7 @@ int32_t Vm::read32(uint32_t a) {
 void Vm::write32(uint32_t a, int32_t v) {
     const uint32_t off = a & ((1u << kSlotBits) - 1);
     if (a >= kLocalBase && a < kLocalBase + (kSlots << kSlotBits)) {
-        if (Instance* i = slots_[(a - kLocalBase) >> kSlotBits]) set_local32(*i, off, v);
+        if (Instance* i = slots_[(a - kLocalBase) >> kSlotBits].instance) set_local32(*i, off, v);
         return;
     }
     if (a >= kGlobalBase && a < kLocalBase) return set_global32(a - kGlobalBase, v);
@@ -749,7 +817,7 @@ Instance::Instance(Vm& vm, int proc) : vm_(vm), proc_(proc) {
     const ProcDef& def = vm.dcb_.procs[static_cast<size_t>(proc)];
     privates = def.privates;
     locals = vm.dcb_.locals;
-    slot_ = vm.take_slot(this);
+    slot_ = vm.take_slot(this, &privates);
     // The predefined locals start as the program says (size = 100...).
     for (size_t k = 0; k < vm.local_fields_.size(); ++k) {
         const Vm::Field f = vm.local_fields_[k];
@@ -766,7 +834,7 @@ Instance::Instance(Vm& vm, const Instance& o, size_t resume_at)
     : vm_(vm), proc_(o.proc_), pc_(resume_at) {
     privates = o.privates;
     locals = o.locals;
-    slot_ = vm.take_slot(this);
+    slot_ = vm.take_slot(this, &privates);
     priority = o.priority, ctype = o.ctype, x = o.x, y = o.y, z = o.z, graph = o.graph, flags = o.flags;
     size = o.size, angle = o.angle, region = o.region, file = o.file, resolution = o.resolution, alpha = o.alpha;
     size_x = o.size_x, size_y = o.size_y;
@@ -776,10 +844,33 @@ Instance::Instance(Vm& vm, const Instance& o, size_t resume_at)
 }
 
 Instance::~Instance() {
+    while (!calls_.empty()) leave_call();
     for (uint32_t off : vm_.dcb_.procs[static_cast<size_t>(proc_)].strings)
         vm_.strings.discard(vm_.read32(vm_.private_address(*this, off)));
     for (uint32_t off : vm_.dcb_.local_strings) vm_.strings.discard(vm_.read32(vm_.local_address(*this, off)));
     vm_.free_slot(slot_);
+}
+
+// fxi_get_id() with type 0: the instances that are not killed, in creation
+// order, after the one returned last; 0 at the end or if that one is gone.
+int Instance::next_any() {
+    const auto& all = fx::scheduler().instances();
+    size_t k = 0;
+    if (id_scan_) {
+        while (k < all.size() && !(all[k]->id() == id_scan_ && !all[k]->ended())) ++k;
+        ++k;
+    }
+    for (; k < all.size(); ++k)
+        if (all[k]->alive()) return id_scan_ = all[k]->id();
+    return id_scan_ = 0;
+}
+
+void Instance::leave_call() {
+    const Call& c = calls_.back();
+    for (uint32_t off : vm_.dcb_.procs[static_cast<size_t>(c.proc)].strings)
+        vm_.strings.discard(vm_.read32(vm_.private_address(c.slot, off)));
+    vm_.free_slot(c.slot);
+    calls_.pop_back();
 }
 
 // The coroutine only waits: the bytecode runs in execute(), an ordinary
@@ -798,23 +889,34 @@ fx::Task Instance::run() {
 Instance::Stop Instance::execute(int& percent) {
     Vm& vm = vm_;
     Strings& str = vm.strings;
-    const std::vector<int32_t>& code = vm.dcb_.procs[static_cast<size_t>(proc_)].code;
     int32_t* const st = vm.stack.data();
     const size_t stack_limit = vm.stack.size() - 64;
-    size_t sp = vm.sp;
+    const size_t stack_base = vm.sp;
+    size_t sp = stack_base;
     size_t pc = pc_;
     int switchval = 0, cased = 0;
+    id_scan_ = 0;
+
+    // The code running and where its privates are: the instance's, or those of
+    // the process called in place last.
+    const ProcDef* def = nullptr;
+    uint32_t privs = 0;
+    const auto running = [&] {
+        def = &vm.dcb_.procs[static_cast<size_t>(calls_.empty() ? proc_ : calls_.back().proc)];
+        privs = vm.private_address(calls_.empty() ? slot_ : calls_.back().slot, 0);
+    };
+    running();
 
     const auto jump = [&](int32_t to) {
-        if (to < 0 || static_cast<size_t>(to) >= code.size()) fail("Salto fuera del código");
+        if (to < 0 || static_cast<size_t>(to) >= def->code.size()) fail("Salto fuera del código");
         pc = static_cast<size_t>(to);
     };
 
     for (;;) {
-        if (pc + 1 >= code.size()) fail("El código de " + vm.dcb_.procs[static_cast<size_t>(proc_)].name + " se terminó");
+        if (pc + 1 >= def->code.size()) fail("El código de " + def->name + " se terminó");
         if (sp >= stack_limit) fail("Stack overflow!");
-        const int32_t op = code[pc];
-        const int32_t arg = code[pc + 1];
+        const int32_t op = def->code[pc];
+        const int32_t arg = def->code[pc + 1];
         const uint32_t top = static_cast<uint32_t>(sp ? st[sp - 1] : 0);  // as an address
         switch (op) {
             // --- The stack ---
@@ -831,6 +933,7 @@ Instance::Stop Instance::execute(int& percent) {
 
             // --- Processes ---
             case MN_CLONE: {
+                if (!calls_.empty()) fail("Error: CLONE dentro de " + def->name + " (no implementado)");
                 vm.sp = sp;
                 fx::scheduler().create_as(std::make_unique<Instance>(vm, *this, pc + 2), vm.type_of(proc_));
                 jump(arg);
@@ -839,15 +942,31 @@ Instance::Stop Instance::execute(int& percent) {
             case MN_CALL:
             case MN_PROC: {
                 if (arg < 0 || static_cast<size_t>(arg) >= vm.dcb_.procs.size()) fail("Error: Procedimiento desconocido");
-                const int params = vm.dcb_.procs[static_cast<size_t>(arg)].params;
+                const ProcDef& callee = vm.dcb_.procs[static_cast<size_t>(arg)];
+                const int params = callee.params;
+                if (vm.v0600_ && !(callee.flags & (kUsesFrame | kUsesLocals | kUsesPublics))) {
+                    // 0.92's stack call: no instance, the code runs here.
+                    Call& c = calls_.emplace_back(Call{arg, 0, callee.privates, pc + 2, 0, op == MN_CALL});
+                    c.slot = vm.take_slot(nullptr, &c.privates);
+                    for (uint32_t off : callee.strings) str.use(vm.read32(vm.private_address(c.slot, off)));
+                    sp -= static_cast<size_t>(params);
+                    std::memcpy(c.privates.data(), &st[sp], 4 * static_cast<size_t>(params));
+                    c.sp = sp;
+                    pc = 0;
+                    running();
+                    break;
+                }
                 auto child = std::make_unique<Instance>(vm, arg);
                 sp -= static_cast<size_t>(params);
                 for (int k = 0; k < params; ++k) std::memcpy(child->privates.data() + 4 * k, &st[sp + k], 4);
                 int32_t value = 0;
                 child->result = &value;
                 vm.sp = sp;
-                fx::scheduler().spawn_as(std::move(child), vm.type_of(arg));
+                const int child_id = fx::scheduler().spawn_as(std::move(child), vm.type_of(arg));
                 sp = vm.sp;
+                // 0.92 has its caller wait for a function that stopped at a FRAME.
+                if (vm.v0600_ && (callee.flags & kFunction) && fx::scheduler().find(child_id))
+                    fail("Error: la función " + callee.name + " hizo FRAME (no implementado)");
                 if (op == MN_CALL) st[sp++] = value;
                 pc += 2;
                 break;
@@ -875,14 +994,23 @@ Instance::Stop Instance::execute(int& percent) {
                 result = nullptr;
                 return Stop::Frame;
             case MN_END:
+            case MN_RETURN:
+                if (!calls_.empty()) {
+                    // The end of a call in place: back to the caller's code.
+                    const int32_t v = op == MN_END ? id() : st[--sp];
+                    const Call& c = calls_.back();
+                    pc = c.pc, sp = c.sp;
+                    if (c.value) st[sp++] = v;
+                    leave_call();
+                    running();
+                    break;
+                }
+                if (op == MN_RETURN) {
+                    --sp;
+                    if (result) *result = st[sp];
+                }
                 vm.sp = sp;
                 return Stop::End;
-            case MN_RETURN: {
-                const int32_t v = st[--sp];
-                vm.sp = sp;
-                if (result) *result = v;
-                return Stop::End;
-            }
 
             // --- Addresses ---
             case MN_PRIVATE:
@@ -890,7 +1018,7 @@ Instance::Stop Instance::execute(int& percent) {
             case MN_PRIVATE | MN_BYTE:
             case MN_PRIVATE | MN_STRING:
             case MN_PRIVATE | MN_FLOAT:
-                st[sp++] = static_cast<int32_t>(vm.private_address(*this, static_cast<uint32_t>(arg))), pc += 2;
+                st[sp++] = static_cast<int32_t>(privs + static_cast<uint32_t>(arg)), pc += 2;
                 break;
             case MN_LOCAL:
             case MN_LOCAL | MN_WORD:
@@ -923,7 +1051,7 @@ Instance::Stop Instance::execute(int& percent) {
             // --- Reading variables ---
             case MN_GET_PRIV:
             case MN_GET_PRIV | MN_FLOAT:
-                st[sp++] = vm.read32(vm.private_address(*this, static_cast<uint32_t>(arg))), pc += 2;
+                st[sp++] = vm.read32(privs + static_cast<uint32_t>(arg)), pc += 2;
                 break;
             case MN_GET_LOCAL:
             case MN_GET_LOCAL | MN_FLOAT: st[sp++] = vm.local32(*this, static_cast<uint32_t>(arg)), pc += 2; break;
@@ -948,11 +1076,11 @@ Instance::Stop Instance::execute(int& percent) {
             }
             case MN_PTR:
             case MN_PTR | MN_FLOAT: st[sp - 1] = vm.read32(top), ++pc; break;
-            case MN_GET_PRIV | MN_WORD: st[sp++] = vm.read16(vm.private_address(*this, arg)), pc += 2; break;
+            case MN_GET_PRIV | MN_WORD: st[sp++] = vm.read16(privs + arg), pc += 2; break;
             case MN_GET_LOCAL | MN_WORD: st[sp++] = vm.read16(vm.local_address(*this, arg)), pc += 2; break;
             case MN_GET_GLOBAL | MN_WORD: st[sp++] = vm.read16(vm.global_address(arg)), pc += 2; break;
             case MN_PTR | MN_WORD: st[sp - 1] = static_cast<int16_t>(vm.read16(top)), ++pc; break;
-            case MN_GET_PRIV | MN_BYTE: st[sp++] = vm.read8(vm.private_address(*this, arg)), pc += 2; break;
+            case MN_GET_PRIV | MN_BYTE: st[sp++] = vm.read8(privs + arg), pc += 2; break;
             case MN_GET_LOCAL | MN_BYTE: st[sp++] = vm.read8(vm.local_address(*this, arg)), pc += 2; break;
             case MN_GET_GLOBAL | MN_BYTE: st[sp++] = vm.read8(vm.global_address(arg)), pc += 2; break;
             case MN_PTR | MN_BYTE: st[sp - 1] = vm.read8(top), ++pc; break;
@@ -960,7 +1088,7 @@ Instance::Stop Instance::execute(int& percent) {
             // --- Strings ---
             case MN_PUSH | MN_STRING: st[sp++] = arg, str.use(arg), pc += 2; break;
             case MN_GET_PRIV | MN_STRING:
-                st[sp] = vm.read32(vm.private_address(*this, arg)), str.use(st[sp++]), pc += 2;
+                st[sp] = vm.read32(privs + arg), str.use(st[sp++]), pc += 2;
                 break;
             case MN_GET_LOCAL | MN_STRING: st[sp] = vm.local32(*this, arg), str.use(st[sp++]), pc += 2; break;
             case MN_GET_GLOBAL | MN_STRING: st[sp] = vm.global32(arg), str.use(st[sp++]), pc += 2; break;
@@ -989,6 +1117,11 @@ Instance::Stop Instance::execute(int& percent) {
                 --sp, ++pc;
                 break;
             }
+            case MN_LETNP | MN_STRING:
+                str.discard(vm.read32(static_cast<uint32_t>(st[sp - 2])));
+                vm.write32(static_cast<uint32_t>(st[sp - 2]), st[sp - 1]);
+                sp -= 2, ++pc;
+                break;
             case MN_LET | MN_STRING: {
                 const uint32_t a = static_cast<uint32_t>(st[sp - 2]);
                 str.discard(vm.read32(a));
@@ -1143,9 +1276,24 @@ Instance::Stop Instance::execute(int& percent) {
             case MN_LTE: st[sp - 2] = st[sp - 2] <= st[sp - 1], --sp, ++pc; break;
             case MN_LT: st[sp - 2] = st[sp - 2] < st[sp - 1], --sp, ++pc; break;
             case MN_GT: st[sp - 2] = st[sp - 2] > st[sp - 1], --sp, ++pc; break;
+            case MN_GTE | MN_UNSIGNED:
+            case MN_LTE | MN_UNSIGNED:
+            case MN_LT | MN_UNSIGNED:
+            case MN_GT | MN_UNSIGNED: {
+                const uint32_t a = static_cast<uint32_t>(st[sp - 2]), b = static_cast<uint32_t>(st[sp - 1]);
+                const int k = op & 0xff;
+                st[sp - 2] = k == MN_GTE ? a >= b : k == MN_LTE ? a <= b : k == MN_LT ? a < b : a > b;
+                --sp, ++pc;
+                break;
+            }
+            case MN_LNOT: st[sp - 1] = !st[sp - 1], ++pc; break;
+            case MN_LAND: st[sp - 2] = st[sp - 2] && st[sp - 1], --sp, ++pc; break;
+            case MN_LOR: st[sp - 2] = st[sp - 2] || st[sp - 1], --sp, ++pc; break;
+            case MN_LXOR: st[sp - 2] = (st[sp - 2] != 0) != (st[sp - 1] != 0), --sp, ++pc; break;
 
             // --- Changing variables: dword ---
-            case MN_LETNP: vm.write32(static_cast<uint32_t>(st[sp - 2]), st[sp - 1]), sp -= 2, ++pc; break;
+            case MN_LETNP:
+            case MN_LETNP | MN_FLOAT: vm.write32(static_cast<uint32_t>(st[sp - 2]), st[sp - 1]), sp -= 2, ++pc; break;
             case MN_LET: vm.write32(static_cast<uint32_t>(st[sp - 2]), st[sp - 1]), --sp, ++pc; break;
             case MN_INC: vm.write32(top, vm.read32(top) + arg), pc += 2; break;
             case MN_DEC: vm.write32(top, vm.read32(top) - arg), pc += 2; break;
@@ -1182,6 +1330,7 @@ Instance::Stop Instance::execute(int& percent) {
             }
 
             // --- Changing variables: word (signed, as Sint16 in i_main.c) ---
+            case MN_LETNP | MN_WORD: vm.write16(static_cast<uint32_t>(st[sp - 2]), static_cast<uint16_t>(st[sp - 1])), sp -= 2, ++pc; break;
             case MN_LET | MN_WORD: vm.write16(static_cast<uint32_t>(st[sp - 2]), static_cast<uint16_t>(st[sp - 1])), --sp, ++pc; break;
             case MN_INC | MN_WORD:
             case MN_DEC | MN_WORD:
@@ -1225,6 +1374,7 @@ Instance::Stop Instance::execute(int& percent) {
             }
 
             // --- Changing variables: byte (unsigned) ---
+            case MN_LETNP | MN_BYTE: vm.write8(static_cast<uint32_t>(st[sp - 2]), static_cast<uint8_t>(st[sp - 1])), sp -= 2, ++pc; break;
             case MN_LET | MN_BYTE: vm.write8(static_cast<uint32_t>(st[sp - 2]), static_cast<uint8_t>(st[sp - 1])), --sp, ++pc; break;
             case MN_INC | MN_BYTE:
             case MN_DEC | MN_BYTE:
@@ -1277,6 +1427,22 @@ Instance::Stop Instance::execute(int& percent) {
                 if (!(st[--sp] & 1)) jump(arg);
                 else pc += 2;
                 break;
+            case MN_JNZ:
+                if (st[--sp]) jump(arg);
+                else pc += 2;
+                break;
+            case MN_JZ:
+                if (!st[--sp]) jump(arg);
+                else pc += 2;
+                break;
+            case MN_JTTRUE:
+                if (st[sp - 1]) jump(arg);
+                else pc += 2;
+                break;
+            case MN_JTFALSE:
+                if (!st[sp - 1]) jump(arg);
+                else pc += 2;
+                break;
             case MN_SWITCH: switchval = st[--sp], cased = 0, ++pc; break;
             case MN_CASE:
                 if (switchval == st[--sp]) cased = 2;
@@ -1295,14 +1461,21 @@ Instance::Stop Instance::execute(int& percent) {
             case MN_DEBUG: ++pc; break;
             default: {
                 char buf[64];
-                std::snprintf(buf, sizeof buf, "Error: Mnemonico 0x%02X no implementado", static_cast<unsigned>(op));
+                std::snprintf(buf, sizeof buf, "Error: Mnemonico 0x%02X no implementado en %s", static_cast<unsigned>(op),
+                              def->name.c_str());
                 fail(buf);
             }
         }
         // After a whole statement (the shared stack is empty) a process that is
         // no longer running leaves its code there; asleep or frozen it goes on
-        // from there once woken.
-        if (sp == 0 && status() != fx::Status::Running) {
+        // from there once woken. 0.92 only stops a killed one, but at once.
+        if (vm.v0600_) {
+            if (status() == fx::Status::Killed) {
+                pc_ = pc;
+                vm.sp = stack_base;
+                throw fx::ProcessKilled{};
+            }
+        } else if (sp == 0 && status() != fx::Status::Running) {
             pc_ = pc;
             vm.sp = sp;
             if (status() == fx::Status::Killed) throw fx::ProcessKilled{};

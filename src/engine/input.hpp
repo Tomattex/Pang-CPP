@@ -46,6 +46,7 @@ bool key(int code);
 // Joystick 0: axis 0 = X, 1 = Y, raw SDL range [-32768, 32767].
 int get_joy_position(int axis);
 bool get_joy_button(int button);
+int number_joy();  // joysticks connected
 
 // Everything one machine's devices did during one frame. The game only ever
 // sees input through these, so online play can send them to the other side.

@@ -95,6 +95,12 @@ bool get_joy_button(int button) {
     return ((g_second_depth ? g_second.joy_buttons : g_joy_buttons) >> button) & 1;
 }
 
+int number_joy() {
+    int count = 0;
+    if (SDL_JoystickID* ids = SDL_GetJoysticks(&count)) SDL_free(ids);
+    return count;
+}
+
 namespace input {
 
 void init() {

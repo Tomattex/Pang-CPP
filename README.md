@@ -111,8 +111,8 @@ runtime, así que se dibuja igual que el juego, con el puntero y los sonidos del
 ## Otras versiones (agregado del port)
 
 Las versiones anteriores de PiX Pang no están traducidas: corren tal como se compilaron, en
-`pixpang-fxi.exe` (`src/fxi/`), un intérprete del bytecode de Fénix 0.83/0.84 hecho sobre el
-mismo runtime. Es el `i_main.c` de Fénix 0.83b (el fuente más cercano al 0.84 que las compiló):
+`pixpang-fxi.exe` (`src/fxi/`), un intérprete del bytecode de Fénix 0.83, 0.84 y 0.93 hecho
+sobre el mismo runtime. Es el `i_main.c` de Fénix 0.83b (el fuente más cercano al 0.84 que las compiló):
 cada proceso del `.dcb` es un proceso del planificador del port, sus variables predefinidas
 (`x`, `graph`, `father`, `mouse.x`, `timer[]`...) son los campos y globales del runtime
 (encontrados por nombre en las tablas del `.dcb`) y las funciones del sistema son las mismas
@@ -126,8 +126,9 @@ pixpang-fxi.exe "versiones\PiX Pang 1.6d\pixpang.dcb" [--window] [--colores16]
   que la 2.0 traducida (intro, menú y 4 minutos de demos). Pantallas de la 1.0 y la 1.6d dan
   iguales a las de su intérprete original (con `--colores16`).
 - **`versiones/`**: una carpeta por versión, con su `.dcb` y sus datos (sin los ejecutables
-  viejos). Cada una guarda sus opciones y récords en su carpeta. Corren las compiladas con
-  Fénix 0.83/0.84: las dos demos 0.6 de 2003, 1.0, 1.5, 1.6b, 1.6c, 1.6d y PiX Super Pang 2.0.
+  viejos). Cada una guarda sus opciones y récords en su carpeta (la 2.1, como la original, en
+  `%APPDATA%\.PiXJuegos\PiXPang`). Corren las dos demos 0.6 de 2003, 1.0, 1.5, 1.6b, 1.6c,
+  1.6d, PiX Super Pang 2.0 y la 2.1 de Fénix.
 - **Demos 0.6 (Fénix 0.83)**: sus `.dcb` no traen los nombres de las variables, así que las
   predefinidas van en los lugares fijos de 0.83 (otro orden que en 0.84), con su propia tabla de
   funciones; y como 0.83 dibujaba la pantalla entera en cada cuadro, sin zonas, se dibuja así.
@@ -139,7 +140,16 @@ pixpang-fxi.exe "versiones\PiX Pang 1.6d\pixpang.dcb" [--window] [--colores16]
 - **Música `.it`** (la de los jefes de la 1.0): con libxmp-lite, configurada como SDL_mixer
   configuraba MikMod para Fénix (sin interpolación, separación estéreo completa, volumen
   general 96/128, la canción termina al final y la vuelta la empieza de nuevo).
-- **Falta**: las 2.1 (Fénix 0.93 y BennuGD usan otro formato de `.dcb`).
+- **2.1 (Fénix 0.93)**: su `.dcb` (versión 0x0600) numera las instrucciones de otra forma; se
+  traduce al cargarlo. Cambia algo más que los números: NOT/AND/OR/XOR pasan a ser lógicos
+  (los de bits son otros), los saltos miran el valor entero, un proceso muerto se detiene en
+  el acto (dormido sigue hasta su FRAME), y una función que no usa FRAME ni locales no es un
+  proceso: corre dentro del que la llama. También cada fuente usa su propia paleta, las líneas
+  de los archivos llegan sin el salto y `get_id(0)` recorre todos los procesos (con eso limpia
+  el menú). Tiene `cd()`, `chdir()`, `getenv()`, `split()` y el `shell()` de `exec.dll`; la
+  partida en red por línea de comandos (`net.dll`) no está. Logo, menú y marcadores dan
+  iguales a su intérprete original.
+- **Falta**: la 2.1 de BennuGD (otro formato de `.dcb`).
 
 ## Colores de 16 bits (agregado del port)
 

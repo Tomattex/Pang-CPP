@@ -2,6 +2,7 @@
 // of absolute offsets, then each table where the header says.
 #include "fxi/dcb.hpp"
 
+#include <algorithm>
 #include <cstring>
 
 namespace fxi {
@@ -65,6 +66,10 @@ enum H {
 // DCB_PROC of 0.83/0.84: 12 dwords.
 enum P { ID, NParams, NPriVars, NPriStrings, NSentences, SPrivate, SCode, OPrivate, OPriVars, OPriStrings, OCode,
          OSentences, ProcFields };
+// DCB_PROC_DATA of 0.92/0.93: 20 dwords, with flags and public variables.
+enum P6 { ID6, Flags6, NParams6, NPriVars6, NPriStrings6, NPubVars6, NPubStrings6, NSentences6, SPrivate6, SPublic6,
+          SCode6, OPrivate6, OPriVars6, OPriStrings6, OPublic6, OPubVars6, OPubStrings6, OCode6, OSentences6,
+          OExitCode6, ProcFields6 };
 
 }  // namespace
 
@@ -82,7 +87,8 @@ std::optional<Dcb> load_dcb(const std::vector<uint8_t>& data, std::string& error
     Reader r(data);
     uint32_t h[HeaderFields];
     for (int k = 0; k < HeaderFields; ++k) h[k] = r.u32(8 + 4 * k);
-    if ((h[Version] & 0xff00) > 0x0100) {
+    const bool v6 = (h[Version] & 0xff00) == 0x0600;
+    if ((h[Version] & 0xff00) > 0x0100 && !v6) {
         error = "es de una versión de Fénix que este intérprete no lee (DCB " + std::to_string(h[Version] >> 8) + ")";
         return std::nullopt;
     }
@@ -118,8 +124,22 @@ std::optional<Dcb> load_dcb(const std::vector<uint8_t>& data, std::string& error
 
     for (uint32_t n = 0; n < h[NProcs] && r.ok(); ++n) {
         uint32_t p[ProcFields];
-        for (int k = 0; k < ProcFields; ++k) p[k] = r.u32(h[OProcsTab] + 4 * (ProcFields * n + k));
         ProcDef proc;
+        if (v6) {
+            uint32_t q[ProcFields6];
+            for (int k = 0; k < ProcFields6; ++k) q[k] = r.u32(h[OProcsTab] + 4 * (ProcFields6 * n + k));
+            if (q[NPubVars6] || q[OExitCode6]) {
+                error = "usa variables públicas u ONEXIT, que este intérprete todavía no tiene";
+                return std::nullopt;
+            }
+            proc.flags = q[Flags6];
+            const uint32_t map6[ProcFields] = {q[ID6], q[NParams6], q[NPriVars6], q[NPriStrings6], q[NSentences6],
+                                               q[SPrivate6], q[SCode6], q[OPrivate6], q[OPriVars6], q[OPriStrings6],
+                                               q[OCode6], q[OSentences6]};
+            std::copy(map6, map6 + ProcFields, p);
+        } else {
+            for (int k = 0; k < ProcFields; ++k) p[k] = r.u32(h[OProcsTab] + 4 * (ProcFields * n + k));
+        }
         proc.name = dcb.name_of(p[ID]);
         proc.params = p[NParams] == 0xffffffffu ? 0 : static_cast<int>(p[NParams]);  // -1: the program
         proc.privates = r.bytes(p[OPrivate], p[SPrivate]);

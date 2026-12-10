@@ -124,6 +124,7 @@ public:
     Status status() const { return status_; }
     // exists(): not destroyed and not killed.
     bool alive() const { return !ended_ && status_ != Status::Killed; }
+    bool ended() const { return ended_; }  // destroyed
 
 protected:
     virtual Task run() = 0;
