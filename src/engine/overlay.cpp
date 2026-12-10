@@ -135,7 +135,13 @@ void page(const std::vector<std::string>& text) {
     SDL_SetRenderClipRect(r, nullptr);
     SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
     SDL_RenderClear(r);
-    if (g_background) render::draw_map(*g_background, render::width() / 2, render::height() / 2, 0, 100, 100, 0, 60, 0);
+    if (SDL_Texture* tex = g_background ? g_background->texture(r) : nullptr) {
+        const float w = float(g_background->width()), h = float(g_background->height());
+        const SDL_FRect dst{(render::width() - w) / 2, (render::height() - h) / 2, w, h};
+        SDL_SetTextureAlphaMod(tex, 60);
+        SDL_RenderTexture(r, tex, nullptr, &dst);
+        SDL_SetTextureAlphaMod(tex, 255);
+    }
     lines(text, 260 - static_cast<int>(text.size()) * 18);
     SDL_RenderPresent(r);
 }

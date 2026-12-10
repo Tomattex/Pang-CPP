@@ -16,7 +16,7 @@ git clone https://github.com/cherryh4ck/Pang-CPP.git port
 
 | Carpeta | Contenido |
 |---|---|
-| `src/engine/` | Runtime compatible con Fénix 0.84: procesos como corrutinas, FPG/FNT, textos, colisión pixel-perfect, entrada, render, scroll, sonido (WAV/OGG/XM), archivos y `save`/`load` |
+| `src/engine/` | Runtime compatible con Fénix 0.84: procesos como corrutinas, FPG/FNT, textos, colisión pixel-perfect, entrada, render por software como el de Fénix, scroll, sonido (WAV/OGG/XM), archivos y `save`/`load` |
 | `src/game/` | El juego traducido: un `.cpp` por archivo original (`pixpang.prg` está partido en `pixpang1..4.cpp`) |
 | `src/game/globals.hpp` | Las `GLOBAL`/`LOCAL` del original |
 | `src/game/procs.hpp` | Un `struct` por proceso; lo genera `tools/gen_procs.py` |
@@ -85,8 +85,10 @@ El juego acepta las mismas opciones que el original (`--nosound`, `--nomusic`, `
 
 El original dibujaba en una pantalla de 16 bits (RGB565), así que los degradados se veían con
 bandas. El port dibuja en 24 bits, pero en **Opciones** hay una fila más, **Colores de 16 bits**,
-que pasa cada gráfico por RGB565 y lo devuelve como lo mostraba el original (bits replicados:
-231, 239, 247, 255, medido en capturas del original). Se guarda en `video.cfg`; `opciones.dat`
+que calcula la pantalla en RGB565 como el original (también las mezclas translúcidas, con sus
+tablas de alpha) y la muestra como la mostraba él (bits replicados: 231, 239, 247, 255, medido
+en capturas del original). Con esa opción el menú y las pantallas fijas salen idénticas, pixel a
+pixel, a capturas del original. Se guarda en `video.cfg`; `opciones.dat`
 sigue con el formato del original. Solo cambia cómo se ve en esa máquina: en una partida online
 cada uno elige el suyo.
 
@@ -256,7 +258,11 @@ están en `TRADUCCION.md`.
 
 El port intenta comportarse exactamente como Fénix 0.84 (orden de ejecución de procesos,
 `rand` de msvcrt, ritmo de frames en milisegundos enteros, colisión pixel a pixel, lógica
-"impar = verdadero"...). Estas diferencias son deliberadas:
+"impar = verdadero"...). También dibuja como él: la pantalla se arma en memoria con su blitter
+(rotaciones y escalas con sus redondeos), su lista de objetos (los empates de `z` quedan como
+en el original) y su redibujado por zonas (`restore_type`/`dump_type`). El botón Online del
+menú queda fuera de esa lista y de esas zonas, para que el resto se dibuje igual que en el
+original. Estas diferencias son deliberadas:
 
 - **`--window`** gana sobre `opciones.dat`; en el original la opción guardada la pisaba.
 - **Textos en UTF-8**: `france.lng` y `portuguese.lng` están guardados en UTF-8 y el original
@@ -265,9 +271,6 @@ El port intenta comportarse exactamente como Fénix 0.84 (orden de ejecución de
   que hacía el original cuando no encontraba el CD).
 - **Memoria**: cargar dos veces el mismo FPG o imagen reutiliza lo ya cargado. El original
   recargaba el fondo en cada nivel sin liberarlo nunca.
-- **Dibujo**: los sprites rotados, escalados y translúcidos los dibuja la GPU, así que algún
-  pixel del borde puede diferir del rasterizador de Fénix. La colisión no cambia: se sigue
-  calculando pixel a pixel en la CPU.
 
 ## Licencias
 

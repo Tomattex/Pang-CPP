@@ -5,10 +5,29 @@
 #include <algorithm>
 #include <stdexcept>
 
+#include "engine/graphics.hpp"
 #include "engine/msvcrt_sort.hpp"
+#include "engine/render.hpp"
 #include "engine/runtime.hpp"
 
 namespace fx {
+
+namespace {
+
+// instance_visible(): running or sleeping, with a graphic that exists.
+bool visible(const Process& p) {
+    return (p.status() == Status::Running || p.status() == Status::Sleeping) && map(p.file, p.graph);
+}
+
+// The draw list only follows the original's processes (see Process::extra).
+void list_dirty(const Process& p) {
+    if (!p.extra) render::object_list_dirty();
+}
+void list_unsorted(const Process& p) {
+    if (!p.extra) render::object_list_unsorted();
+}
+
+}  // namespace
 
 Scheduler& scheduler() {
     static Scheduler s;
@@ -41,34 +60,56 @@ void Scheduler::register_process(std::unique_ptr<Process> p, TypeId type) {
 void Scheduler::start(Process* p) {
     Process* const caller = current_;
     current_ = p;
+    const bool was_visible = visible(*p);
     p->started_ = true;
     p->task_ = p->run();  // runs until the first FRAME
     current_ = caller;
-    after_step(p);
+    after_step(p, was_visible);
 }
 
 void Scheduler::resume(Process* p) {
     Process* const caller = current_;
     current_ = p;
+    const bool was_visible = visible(*p);
     p->task_.resume();
     current_ = caller;
-    after_step(p);
+    after_step(p, was_visible);
 }
 
-void Scheduler::after_step(Process* p) {
-    if (!p->task_.done()) return;
-    if (auto e = p->task_.exception()) {
-        try {
-            std::rethrow_exception(e);
-        } catch (const ProcessKilled&) {
-            return;  // killed: it is destroyed with the others at the end of the frame
+// The end of Fénix's instance_go(), including what the step means for the
+// draw list (see render::object_list_dirty()).
+void Scheduler::after_step(Process* p, bool was_visible) {
+    bool killed = false;
+    if (p->task_.done()) {
+        if (auto e = p->task_.exception()) {
+            try {
+                std::rethrow_exception(e);
+            } catch (const ProcessKilled&) {
+                killed = true;  // destroyed with the others at the end of the frame
+            }
+        }
+        if (!killed) {
+            end_process(p);  // reached END or RETURN: destroyed right away
+            if (was_visible) list_dirty(*p);
+            return;
         }
     }
-    end_process(p);  // reached END or RETURN: destroyed right away
+    if (p->status_ != Status::Killed && p->first_run_) {
+        p->first_run_ = false;
+        list_dirty(*p);
+    } else if (was_visible != visible(*p)) {
+        list_dirty(*p);
+    } else if (p->z != p->prev_z_) {
+        p->prev_z_ = p->z;
+        list_unsorted(*p);
+    }
 }
 
+// instance_destroy().
 void Scheduler::end_process(Process* p) {
     if (p->ended_) return;
+    if (p->graph != 0) list_dirty(*p);
+    if (p->box.x0 != -2) render::mark_process(*p);
     p->ended_ = true;
     by_id_.erase(p->id_);
     for (auto& q : all_)
@@ -134,12 +175,18 @@ bool Scheduler::any_of_type(TypeId t) const {
 }
 
 void Scheduler::apply_signal(Process* p, int sig) {
+    list_dirty(*p);
+    if (visible(*p)) render::mark_process(*p);
     switch (sig % 100) {
         case s_kill: p->status_ = Status::Killed; break;
         case s_wakeup: p->status_ = Status::Running; break;
         case s_sleep: p->status_ = Status::Sleeping; break;
         case s_freeze: p->status_ = Status::Frozen; break;
         default: throw std::runtime_error("signal(): tipo de senal no valido");
+    }
+    if (visible(*p)) {
+        render::update_process_box(*p);
+        render::mark_process(*p);
     }
 }
 

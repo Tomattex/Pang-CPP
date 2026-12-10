@@ -104,6 +104,20 @@ public:
     int son = 0;     // last process created by this one
     int bigbro = 0;  // process created by the same father just before this one
 
+    // Fénix's reserved locals for the screen's dirty zones (see render.cpp):
+    // the box the graphic covered when last looked at (BOX_X0...), and what it
+    // was drawn with then (_saved_).
+    struct Box {
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    } box;
+    struct Saved {
+        int x = 0, y = 0, graph = 0, angle = 0, alpha = 0, size = 0, size_x = 0, size_y = 0, flags = 0, file = 0;
+    } saved;
+    // Something the port adds to the original's screens (the menu's Online
+    // button): drawn in its place, but kept out of the original's draw list
+    // and dirty zones, so everything else is drawn exactly as the original did.
+    bool extra = false;
+
     int id() const { return id_; }
     TypeId type() const { return type_; }
     Status status() const { return status_; }
@@ -150,6 +164,8 @@ private:
     int frame_percent_ = 0;
     size_t index_ = 0;    // position in the scheduler's creation-ordered list
     int type_scan_ = 0;   // TYPE_SCAN reserved local
+    bool first_run_ = true;  // for the draw list (instance_go())
+    int prev_z_ = 0;         // PREV_Z reserved local
     Task task_;
 };
 
@@ -208,7 +224,7 @@ private:
     void register_process(std::unique_ptr<Process> p, TypeId type);
     void start(Process* p);
     void resume(Process* p);
-    void after_step(Process* p);
+    void after_step(Process* p, bool was_visible);
     void end_process(Process* p);
     void apply_signal(Process* p, int sig);
     void signal_tree(Process* p, int sig);

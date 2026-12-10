@@ -31,12 +31,12 @@ uint32_t Map::pixel(int x, int y) const {
 void Map::set_pixel(int x, int y, uint32_t argb) {
     if (x < 0 || y < 0 || x >= w_ || y >= h_) return;
     px_[static_cast<size_t>(y) * w_ + x] = argb;
-    dirty_ = true;
+    dirty_ = modified_ = true;
 }
 
 void Map::clear(uint32_t argb) {
     std::fill(px_.begin(), px_.end(), argb);
-    dirty_ = true;
+    dirty_ = modified_ = true;
 }
 
 void Map::blit(const Map& src, int x, int y) {
@@ -50,7 +50,8 @@ void Map::blit(const Map& src, int x, int y) {
         for (int dx = x0; dx < x1; ++dx, ++s, ++d)
             if (*s >> 24) *d = *s;
     }
-    dirty_ = true;
+    dirty_ = modified_ = true;
+    src.analyzed();
 }
 
 Point Map::control_point(int n) const {

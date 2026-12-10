@@ -78,8 +78,16 @@ public:
     // Copies `src` onto this map with its centre at (x, y); transparent pixels skipped.
     void blit(const Map& src, int x, int y);
 
-    // Call after writing through pixels() so the GPU copy is refreshed.
-    void mark_dirty() { dirty_ = true; }
+    // Call after writing through pixels() so the GPU copy is refreshed (and
+    // the map counts as modified).
+    void mark_dirty() { dirty_ = modified_ = true; }
+
+    // Fénix's GRAPH->modified: the pixels changed since the map was last drawn
+    // somewhere (drawing it "analyses" it, which clears this). The screen's
+    // dirty zones draw a process again when its graphic changed, and the whole
+    // screen when the background did.
+    bool modified() const { return modified_; }
+    void analyzed() const { modified_ = false; }
 
     Point control_point(int n) const;
     bool has_control_point(int n) const;
@@ -95,14 +103,16 @@ private:
     std::vector<Point> cpoints_;  // {-1,-1} = undefined
     SDL_Texture* tex_ = nullptr;
     bool dirty_ = true;
+    mutable bool modified_ = true;
     uint32_t look_ = 0;  // colors16_generation() of the GPU copy
 };
 
 // --- The 16-bit look (port option) ---------------------------------------------
-// The original drew everything on a 16-bit screen. With this on, every bitmap
-// and font goes through RGB565 on its way to the GPU (expanded back the way the
-// original's screen showed it: argb_to_565() / rgb565_to_argb()), so gradients
-// show the same bands. Only how this machine draws: no game state changes.
+// The original drew everything on a 16-bit screen. With this on, the game's
+// screen is worked out in RGB565 like that one (render.cpp), and what the engine
+// draws over it goes through RGB565 on its way to the GPU (expanded back the way
+// the original's screen showed it: argb_to_565() / rgb565_to_argb()), so
+// gradients show the same bands. Only how this machine draws: no game state changes.
 void set_colors16(bool on);
 bool colors16();
 uint32_t colors16_generation();  // changes with the setting: textures upload again

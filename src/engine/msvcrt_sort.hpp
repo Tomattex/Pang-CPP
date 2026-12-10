@@ -10,9 +10,9 @@
 
 namespace fx {
 
-// `cmp(a, b)` behaves like a qsort() comparator: < 0, 0 or > 0.
-template <class T, class Cmp>
-void msvcrt_qsort(std::vector<T>& a, Cmp cmp) {
+// `a` is a vector or array; `cmp(a, b)` behaves like a qsort() comparator: < 0, 0 or > 0.
+template <class Seq, class Cmp>
+void msvcrt_qsort(Seq& a, Cmp cmp) {
     const auto small_sort = [&](size_t beg, size_t n) {
         for (size_t e = n; e > 1; --e) {
             size_t max = beg;

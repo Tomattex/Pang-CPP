@@ -74,7 +74,8 @@ void set_title(const char* title);
 // Converts window pixel coordinates to game coordinates.
 void window_to_logical(float wx, float wy, float& lx, float& ly);
 
-// Draws the whole frame: background, processes and texts sorted by z, mouse.
+// Draws the whole frame like Fénix did, pixel by pixel with its software
+// blitter (engine/blit.hpp): background, processes and texts sorted by z, mouse.
 void draw_frame();
 // Something the engine draws on top of every frame shown (not in get_screen()).
 void set_overlay(void (*draw)());
@@ -87,6 +88,8 @@ struct Mirror {
     // 0 drawn as it is, 1 mirrored, 2 mirrored and flipped horizontally.
     int (*process)(const Process& p) = nullptr;
     bool (*text)(int x, int y, int align) = nullptr;
+    // Whether anything is mirrored now (such a view is drawn whole every frame).
+    bool (*active)() = nullptr;
 };
 void set_mirror(Mirror mirror);
 const Mirror& mirror();
@@ -97,9 +100,25 @@ void reset();
 // Saves the next drawn frame as a PNG.
 void request_screenshot(std::string path);
 
-// Draws `m` the way Fénix draws a process graphic: (x, y) is where control point 0
-// lands, angle in thousandths of a degree, sizes in percent.
-void draw_map(Map& m, int x, int y, int angle, int size_x, int size_y, int flags, int alpha, int region);
+// --- Fénix's object list ---------------------------------------------------------
+// The order things are drawn in is kept from one frame to the next (see
+// render.cpp); these say what changed.
+// Something appeared, went, was signalled or changed visibility: build it again.
+void object_list_dirty();
+// A process changed its z: sort it again.
+void object_list_unsorted();
+// gr_new_object(): the id of a new object (texts are objects), which also
+// means building the list again.
+int new_object();
+
+// --- Fénix's dirty zones -----------------------------------------------------------
+// What has to be drawn again in the next frame (see render.cpp).
+// gr_mark_rect(): the zones under a `width` x `height` box at (x, y).
+void mark_rect(int x, int y, int width, int height);
+// gr_mark_instance(): the zones under where the process was last looked at.
+void mark_process(const Process& p);
+// instance_update_bbox(): looks at where the process' graphic is now.
+void update_process_box(Process& p);
 
 }  // namespace render
 }  // namespace fx

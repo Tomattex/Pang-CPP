@@ -435,7 +435,7 @@ void setup_online() {
     fx::net::set_words(net_text);
     fx::replay::set_words(replay_text);
     fx::ranking::set_words(ranking_text);
-    fx::render::set_mirror({400, hud_mirror_process, hud_mirror_text});
+    fx::render::set_mirror({400, hud_mirror_process, hud_mirror_text, guest_view});
 }
 
 // --- The screens -------------------------------------------------------------------------------
@@ -478,6 +478,7 @@ fx::Task Int3online::run() {
 }
 
 fx::Task Int3_cuadroonline::run() {  // like Int3_cuadrosalir, on the other side
+    extra = true;  // the rest of the menu is drawn as in the original
     x = 58;
     y = 93;
     graph = online_button();

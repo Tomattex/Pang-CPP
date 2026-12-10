@@ -44,10 +44,16 @@ namespace text {
 void reset();  // no texts, ids and colour as at start-up
 struct Entry {
     int id, z;
+    int object;  // id in the draw list
 };
 // Every text, oldest first.
 std::vector<Entry> list();
-void draw(int id);
+// Into an ARGB screen `pitch` pixels wide, clipped to (x0, y0)-(x1, y1) (both
+// corners included, inside the screen).
+void draw(int id, uint32_t* pixels, int pitch, int x0, int y0, int x1, int y1);
+// info_text(): the box Fénix thinks the text covers (both corners included)
+// in place of the one given, and whether it or the text's value changed since.
+bool info(int id, int& x0, int& y0, int& x1, int& y1);
 }  // namespace text
 
 }  // namespace fx

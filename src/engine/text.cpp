@@ -19,11 +19,13 @@ struct TextObject {
     int x = 0, y = 0;
     int align = 0;
     int z = 0;
+    int object = 0;  // its id in Fénix's object list (render::new_object())
     uint32_t color = 0xffffffff;
     std::string fixed;
     std::function<std::string()> value;  // set for write_int()/write_string()
     int owner = 0;                       // process holding the variable, if any
     std::string last;                    // last value read through `value`
+    std::string seen = "0";              // info_text()'s last_value (0 at first)
 
     std::string content() {
         if (!value) return fixed;
@@ -39,9 +41,28 @@ uint32_t g_color = 0xffffffff;
 int add(TextObject t) {
     t.color = g_color;
     t.z = text_z;
+    t.object = render::new_object();
     const int id = g_next_id++;
     g_texts.emplace(id, std::move(t));
     return id;
+}
+
+// info_text()'s box (both corners included): the text placed like
+// draw_text() does, but only as tall as its own glyphs. False without a font.
+bool text_box(const TextObject& t, const std::string& s, int& x0, int& y0, int& x1, int& y1) {
+    const Font* f = fonts().get(t.font);
+    if (!f) return false;
+    const int w = f->text_width(s);
+    int x = t.x, y = t.y;
+    align_text(t.align, w, f->max_height(), x, y);
+    x0 = x, y0 = y, x1 = x + w - 1, y1 = y + f->text_height(s) - 1;
+    return true;
+}
+
+// gr_destroy_object(): what was under the text is drawn again.
+void forget(TextObject& t) {
+    int x0, y0, x1, y1;
+    if (text_box(t, t.content(), x0, y0, x1, y1)) render::mark_rect(x0, y0, x1 - x0 + 1, y1 - y0 + 1);
 }
 
 }  // namespace
@@ -88,11 +109,17 @@ int write_float(int font, int x, int y, int align, const float* var) {
 
 void delete_text(int id) {
     if (id == all_text) {
+        if (!g_texts.empty()) render::object_list_dirty();
+        for (auto& [n, t] : g_texts) forget(t);
         g_texts.clear();
         g_next_id = 1;
         return;
     }
-    g_texts.erase(id);
+    if (auto it = g_texts.find(id); it != g_texts.end()) {
+        render::object_list_dirty();
+        forget(it->second);
+        g_texts.erase(it);
+    }
     if (id == g_next_id - 1) g_next_id = g_texts.empty() ? 1 : g_texts.rbegin()->first + 1;
 }
 
@@ -140,11 +167,11 @@ namespace text {
 std::vector<Entry> list() {
     std::vector<Entry> out;
     out.reserve(g_texts.size());
-    for (const auto& [id, t] : g_texts) out.push_back({id, t.z});
+    for (const auto& [id, t] : g_texts) out.push_back({id, t.z, t.object});
     return out;
 }
 
-void draw(int id) {
+void draw(int id, uint32_t* pixels, int pitch, int x0, int y0, int x1, int y1) {
     auto it = g_texts.find(id);
     if (it == g_texts.end()) return;
     TextObject& t = it->second;
@@ -157,7 +184,23 @@ void draw(int id) {
         if (align >= 0 && align <= 8 && align % 3 != 1) align += align % 3 == 0 ? 2 : -2;  // left <-> right
     }
     align_text(align, f->text_width(s), f->max_height(), x, y);
-    f->draw(render::renderer(), s, static_cast<float>(x), static_cast<float>(y), t.color);
+    f->draw_to(pixels + static_cast<size_t>(y0) * pitch + x0, pitch, x1 - x0 + 1, y1 - y0 + 1, s, x - x0, y - y0,
+               t.color);
+}
+
+bool info(int id, int& x0, int& y0, int& x1, int& y1) {
+    auto it = g_texts.find(id);
+    if (it == g_texts.end()) return false;
+    TextObject& t = it->second;
+    const std::string s = t.content();
+    int nx0, ny0, nx1, ny1;
+    if (!text_box(t, s, nx0, ny0, nx1, ny1)) return false;
+    const bool moved = nx0 != x0 || ny0 != y0 || nx1 != x1 || ny1 != y1;
+    x0 = nx0, y0 = ny0, x1 = nx1, y1 = ny1;
+    if (moved) return true;
+    if (!t.value || s == t.seen) return false;
+    t.seen = s;
+    return true;
 }
 
 }  // namespace text
