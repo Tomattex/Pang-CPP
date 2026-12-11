@@ -272,7 +272,7 @@ como contraseña; el servidor solo necesita `CMakeLists.txt`, `src/tools/server.
 
 ```sh
 sudo apt install g++ cmake git
-git clone https://github.com/cherryh4ck/Pang-CPP.git && cd Pang-CPP
+git clone https://github.com/Tomattex/Pang-CPP.git && cd Pang-CPP
 cmake -S . -B build-server -DPIXPANG_SERVER_ONLY=ON -DCMAKE_BUILD_TYPE=Release
 cmake --build build-server
 sudo install -m 755 build-server/bin/pixpang-server /usr/local/bin/
