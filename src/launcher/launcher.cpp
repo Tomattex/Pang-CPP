@@ -681,6 +681,7 @@ void boot() {
     pixjuegos = load_png("cosas/pixlogo2.png");
     set_title("PiX Pang");
     set_icon(0, 921);
+    set_fps(60, 9);  // the game's: its balls and panels move per frame (Fénix's default is 25)
 
     // A level in progress: one of the game's photos in the wooden frame, and
     // the stone bar with Pix and Pux, where the game has them (Fondos_panic,
