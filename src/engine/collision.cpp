@@ -51,14 +51,41 @@ void draw_at(std::vector<uint16_t>& bmp, int pitch, int w, int h, const Placemen
         blit::plain(*p.m, clip, w, h, x, y, p.flags, put);
 }
 
-// check_collision().
-bool graphics_touch(const Process& a, const Process& b) {
+// BennuGD's 32-bit check_collision(): drawn on black, a pixel counts when
+// something with any alpha landed there.
+bool touch32(const Placement& pa, const Placement& pb, const blit::Region& box) {
+    const int w = box.x2 - box.x + 1, h = box.y2 - box.y + 1;
+    static std::vector<uint8_t> m1, m2;
+    const auto draw = [&](std::vector<uint8_t>& mask, const Placement& p) {
+        mask.assign(static_cast<size_t>(w) * h, 0);
+        p.m->analyzed();
+        const auto put = [&](int px, int py, uint32_t c) {
+            if (c >> 24) mask[static_cast<size_t>(py) * w + px] = 1;
+        };
+        const blit::Region clip{0, 0, w - 1, h - 1};
+        if (p.angle || p.scalex != 100 || p.scaley != 100)
+            blit::rotated(*p.m, clip, w, h, p.x - box.x, p.y - box.y, p.flags, p.angle, p.scalex, p.scaley, put);
+        else
+            blit::plain(*p.m, clip, w, h, p.x - box.x, p.y - box.y, p.flags, put);
+    };
+    draw(m1, pa);
+    draw(m2, pb);
+    for (size_t i = 0; i < m1.size(); ++i)
+        if (m1[i] && m2[i]) return true;
+    return false;
+}
+
+// check_collision(); with `box`, check_collision_box() (BennuGD): the boxes
+// meeting is enough.
+bool graphics_touch(const Process& a, const Process& b, bool box_only = false) {
     Placement pa, pb;
     if (!placement(a, pa) || !placement(b, pb)) return false;
     const blit::Region box = blit::intersect(pa.bbox(), pb.bbox());
     if (box.empty()) return false;
+    if (box_only) return true;
     const long long w = static_cast<long long>(box.x2) - box.x + 1, h = static_cast<long long>(box.y2) - box.y + 1;
     if (w * h > (1 << 26)) return false;  // where the original ran out of memory
+    if (true_color()) return touch32(pa, pb, box);
 
     // bitmap_new() pads 16-bit rows to 4 bytes, but the check below walks the
     // pixels w per row, as the original did: with an odd w it compares a skewed
@@ -81,7 +108,12 @@ int Process::collision(int other) {
     return p && graphics_touch(*this, *p) ? 1 : 0;
 }
 
-int Process::scan_type(TypeId t, bool collide) {
+int Process::collision_box(int other) {
+    const Process* p = scheduler().find_instance(other);
+    return p && graphics_touch(*this, *p, true) ? 1 : 0;
+}
+
+int Process::scan_type(TypeId t, bool collide, bool box_only) {
     // TYPE_SCAN remembers the last instance returned. Same type: continue after
     // it; different type: start over; vanished: report "no more".
     Scheduler& s = scheduler();
@@ -100,7 +132,7 @@ int Process::scan_type(TypeId t, bool collide) {
         if (p->ended_ || p->type_ != t) continue;
         if (collide) {
             if (p == this || (p->status_ != Status::Running && p->status_ != Status::Frozen)) continue;
-            if (!graphics_touch(*this, *p)) continue;
+            if (!graphics_touch(*this, *p, box_only)) continue;
         } else if (p->status_ == Status::Killed) {
             continue;
         }

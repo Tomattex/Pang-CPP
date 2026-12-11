@@ -97,6 +97,11 @@ public:
 
     SDL_Texture* texture(SDL_Renderer* renderer);
 
+    // Bits per pixel the game gave it (BennuGD's new_map(), its f32 FPGs and
+    // images). Only the 32-bit graphics mode looks at it.
+    int depth() const { return depth_; }
+    void set_depth(int depth) { depth_ = depth; }
+
 private:
     int w_, h_;
     std::vector<uint32_t> px_;
@@ -105,6 +110,7 @@ private:
     bool dirty_ = true;
     mutable bool modified_ = true;
     uint32_t look_ = 0;  // colors16_generation() of the GPU copy
+    int depth_ = 16;
 };
 
 // --- The 16-bit look (port option) ---------------------------------------------
@@ -118,6 +124,14 @@ bool colors16();
 uint32_t colors16_generation();  // changes with the setting: textures upload again
 // SDL_UpdateTexture() for a whole texture of `w` x `h` ARGB pixels, honouring it.
 void upload_pixels(SDL_Texture* tex, const uint32_t* px, int w, int h);
+
+// --- BennuGD's 32-bit graphics --------------------------------------------------
+// What PiX Pang 2.1 (BennuGD) draws with: maps keep their alpha channel, only
+// a pixel that is 0 is transparent, and the rest are mixed with what is below
+// by their alpha, as libblit's 32-bit spans do (render.cpp). Colours the game
+// handles are 0xAARRGGBB. Off for the Fénix programs.
+void set_true_color(bool on);
+bool true_color();
 
 // --- Libraries (FPG files) -----------------------------------------------------
 

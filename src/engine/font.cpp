@@ -110,8 +110,10 @@ bool Font::read_palette(const std::vector<uint8_t>& data, uint32_t out[256]) {
     if (std::memcmp(data.data(), "fnt\x1a\x0d\x0a", 6) != 0 && !fnx8) return false;
     for (int i = 0; i < 256; ++i) {
         const uint8_t* p = data.data() + kHeader + i * 3;
-        out[i] = i == 0 ? kTransparent
-                        : to_fenix_pixel(uint8_t(p[0] << 2), uint8_t(p[1] << 2), uint8_t(p[2] << 2), 255);
+        const uint8_t r = uint8_t(p[0] << 2), g = uint8_t(p[1] << 2), b = uint8_t(p[2] << 2);
+        if (i == 0) out[i] = kTransparent;
+        else if (true_color()) out[i] = 0xff000000u | uint32_t(r) << 16 | uint32_t(g) << 8 | b;  // BennuGD: any colour shows
+        else out[i] = to_fenix_pixel(r, g, b, 255);
     }
     return true;
 }

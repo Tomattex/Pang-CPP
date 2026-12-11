@@ -1,6 +1,8 @@
 // The bytecode interpreter (see vm.hpp).
 #include "fxi/vm.hpp"
 
+#include <SDL3/SDL.h>
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -13,6 +15,7 @@
 
 #include "engine/fileio.hpp"
 #include "engine/font.hpp"
+#include "engine/graphics.hpp"
 #include "engine/input.hpp"
 #include "engine/render.hpp"
 #include "engine/runtime.hpp"
@@ -45,14 +48,18 @@ enum : int32_t {
     // value (0.84's look at bit 0) and the two that keep it on the stack.
     MN_LNOT = 0x46, MN_LAND = 0x47, MN_LOR = 0x48, MN_LXOR = 0x49,
     MN_JZ = 0xCA, MN_JNZ = 0xCB, MN_JTFALSE = 0xCC, MN_JTTRUE = 0xCD,
+    // BennuGD's STRI2CHR: the character at a position of a string, as a number
+    // (0.92's CHRSTR in the same place gives a one-character string).
+    MN_STRI2CHR = 0x4A,
 };
 
 // A Fénix 0.92/0.93 instruction (DCB 0x0600) as one of the above: the same up
 // to JTRUE, two places further on from NEG to LETNP, with the differences
 // above. Sizes and signs follow 0.92's i_main.c, which reads words and bytes
 // signed unless MN_UNSIGNED says otherwise; what this loop would read
-// differently (or does not have) gets a number no case takes.
-int32_t from_0600(int32_t op) {
+// differently (or does not have) gets a number no case takes. BennuGD's
+// (`bennu`) are the same but for STRI2CHR.
+int32_t from_0600(int32_t op, bool bennu) {
     constexpr int32_t kNone = 0x10000;
     const int32_t base = op & 0x7f, type = op & 0x700;
     const bool uns = (op & MN_UNSIGNED) != 0;
@@ -62,6 +69,7 @@ int32_t from_0600(int32_t op) {
         case 0x1e: return MN_JTFALSE;
         case 0x1f: return MN_JTTRUE;
         case 0x20: return MN_JNOCASE;
+        case 0x43: return bennu ? MN_STRI2CHR : MN_CHRSTR;
         case 0x22: return type == MN_FLOAT ? MN_NOT | MN_FLOAT : MN_LNOT;
         case 0x2a: return MN_LAND;
         case 0x2b: return MN_LOR;
@@ -530,12 +538,16 @@ void Vm::set_global_field(uint32_t offset, Field f, int32_t v) {
 
 // --- The machine --------------------------------------------------------------------------
 
-Vm::Vm(Dcb dcb) : dcb_(std::move(dcb)), v0600_((dcb_.version & 0xff00) == 0x0600) {
-    if (v0600_)
+Vm::Vm(Dcb dcb)
+    : dcb_(std::move(dcb)),
+      fenix093_((dcb_.version & 0xff00) == 0x0600),
+      bennu_((dcb_.version & 0xff00) == 0x0700),
+      stop_killed_(fenix093_ || bennu_) {
+    if (fenix093_ || bennu_)
         for (ProcDef& p : dcb_.procs)
             for (size_t k = 0; k < p.code.size();) {
                 const int32_t op = p.code[k];
-                p.code[k] = from_0600(op);
+                p.code[k] = from_0600(op, bennu_);
                 k += op & 0x80 ? 2 : 1;
             }
     globals_ = dcb_.globals;
@@ -567,16 +579,17 @@ Instance* Vm::instance(int id) const {
 }
 
 void Vm::start(const std::vector<std::string>& args) {
-    // ARGV[n] and ARGC, as fxi's main() fills them, and 0.92's FXI_OS (0: Windows).
+    // ARGV[n] and ARGC, as fxi's main() fills them, and 0.92's FXI_OS or BennuGD's
+// OS_ID (0: Windows).
     uint32_t argv_at = 0, argc_at = 0;
     for (const Var& v : dcb_.glovars) {
         if (dcb_.name_of(v.id) == "ARGV") argv_at = v.offset;
         if (dcb_.name_of(v.id) == "ARGC") argc_at = v.offset;
-        if (dcb_.name_of(v.id) == "FXI_OS") set_global32(v.offset, 0);
+        if (dcb_.name_of(v.id) == "FXI_OS" || dcb_.name_of(v.id) == "OS_ID") set_global32(v.offset, 0);
     }
     if (dcb_.glovars.empty()) argc_at = 1428, argv_at = 1432;  // 0.83's fixed places
     if (dcb_.version < 0x0100) fx::restore_type = fx::dump_type = 1;  // whole frames, as 0.83 drew
-    fx::fonts().set_own_palettes(v0600_);
+    fx::fonts().set_own_palettes(fenix093_ || bennu_);
     const size_t n = std::min<size_t>(args.size(), 32);
     for (size_t k = 0; k < n && argv_at; ++k)
         set_global32(argv_at + static_cast<uint32_t>(4 * k), strings.make(args[k]));
@@ -695,20 +708,22 @@ void Vm::write8(uint32_t a, uint8_t v) {
 
 TypeDef Vm::type_at(uint32_t a) {
     TypeDef t;
-    for (int k = 0; k < 6; ++k) t.base[k] = read8(a + k);
-    for (int k = 0; k < 6; ++k) t.count[k] = static_cast<uint32_t>(read32(a + 6 + 4 * k));
-    t.members = static_cast<uint32_t>(read32(a + 30));
+    const int chunks = bennu_ ? 8 : 6;
+    for (int k = 0; k < chunks; ++k) t.base[k] = base_type(dcb_.version, read8(a + k));
+    for (int k = 0; k < chunks; ++k) t.count[k] = static_cast<uint32_t>(read32(a + chunks + 4 * k));
+    t.members = static_cast<uint32_t>(read32(a + chunks * 5));
     return t;
 }
 
 // savetype(): returns how far `address` moves, which for a string is 4 bytes
 // even inside an array (so an array of strings only writes its first one, and
 // what follows it is read from the wrong place: Fénix's own behaviour).
+// BennuGD writes every string of the array.
 size_t Vm::save_type(std::vector<uint8_t>& out, uint32_t a, const TypeDef& t) {
     uint32_t count = 1;
     int n = 0;
-    while (n < 6 && t.base[n] == T_ARRAY) count *= t.count[n++];
-    if (n >= 6) return 0;
+    while (n < TypeDef::kChunks && t.base[n] == T_ARRAY) count *= t.count[n++];
+    if (n >= TypeDef::kChunks) return 0;
     const auto put = [&](const void* p, size_t size) {
         const auto* b = static_cast<const uint8_t*>(p);
         out.insert(out.end(), b, b + size);
@@ -731,11 +746,14 @@ size_t Vm::save_type(std::vector<uint8_t>& out, uint32_t a, const TypeDef& t) {
             for (uint32_t k = 0; k < count; ++k) out.push_back(read8(a + k));
             return count;
         case T_STRING: {
-            const std::string& s = string_at(a);
-            const int32_t len = static_cast<int32_t>(s.size());
-            put(&len, 4);
-            put(s.data(), s.size());
-            return 4;
+            const uint32_t n_strings = bennu_ ? count : 1;
+            for (uint32_t k = 0; k < n_strings; ++k) {
+                const std::string& s = string_at(a + 4 * k);
+                const int32_t len = static_cast<int32_t>(s.size());
+                put(&len, 4);
+                put(s.data(), s.size());
+            }
+            return 4 * n_strings;
         }
         case T_STRUCT: {
             size_t total = 0;
@@ -750,8 +768,8 @@ size_t Vm::save_type(std::vector<uint8_t>& out, uint32_t a, const TypeDef& t) {
 size_t Vm::load_type(const std::vector<uint8_t>& in, size_t& pos, uint32_t a, const TypeDef& t) {
     uint32_t count = 1;
     int n = 0;
-    while (n < 6 && t.base[n] == T_ARRAY) count *= t.count[n++];
-    if (n >= 6) return 0;
+    while (n < TypeDef::kChunks && t.base[n] == T_ARRAY) count *= t.count[n++];
+    if (n >= TypeDef::kChunks) return 0;
     const auto take = [&](void* p, size_t size) {
         const size_t got = std::min(size, in.size() - std::min(pos, in.size()));
         if (got) std::memcpy(p, in.data() + pos, got);
@@ -779,13 +797,16 @@ size_t Vm::load_type(const std::vector<uint8_t>& in, size_t& pos, uint32_t a, co
             }
             return count;
         case T_STRING: {
-            int32_t len = 0;
-            if (!take(&len, 4) || len < 0 || static_cast<size_t>(len) > in.size() - pos) return 4;
-            std::string s(reinterpret_cast<const char*>(in.data() + pos), static_cast<size_t>(len));
-            pos += static_cast<size_t>(len);
-            strings.discard(read32(a));
-            write32(a, strings.make_used(std::move(s)));
-            return 4;
+            const uint32_t n_strings = bennu_ ? count : 1;
+            for (uint32_t k = 0; k < n_strings; ++k) {
+                int32_t len = 0;
+                if (!take(&len, 4) || len < 0 || static_cast<size_t>(len) > in.size() - pos) break;
+                std::string s(reinterpret_cast<const char*>(in.data() + pos), static_cast<size_t>(len));
+                pos += static_cast<size_t>(len);
+                strings.discard(read32(a + 4 * k));
+                write32(a + 4 * k, strings.make_used(std::move(s)));
+            }
+            return 4 * n_strings;
         }
         case T_STRUCT: {
             size_t total = 0;
@@ -801,14 +822,14 @@ size_t Vm::load_type(const std::vector<uint8_t>& in, size_t& pos, uint32_t a, co
 std::vector<uint8_t> Vm::save_bytes(uint32_t address, uint32_t types, int count) {
     std::vector<uint8_t> out;
     for (int k = 0; k < count; ++k)
-        address += static_cast<uint32_t>(save_type(out, address, type_at(types + TypeDef::kSize * k)));
+        address += static_cast<uint32_t>(save_type(out, address, type_at(types + static_cast<uint32_t>(typedef_size(dcb_.version) * k))));
     return out;
 }
 
 void Vm::load_bytes(uint32_t address, uint32_t types, int count, const std::vector<uint8_t>& data) {
     size_t pos = 0;
     for (int k = 0; k < count; ++k)
-        address += static_cast<uint32_t>(load_type(data, pos, address, type_at(types + TypeDef::kSize * k)));
+        address += static_cast<uint32_t>(load_type(data, pos, address, type_at(types + static_cast<uint32_t>(typedef_size(dcb_.version) * k))));
 }
 
 // --- Instances ----------------------------------------------------------------------------
@@ -894,7 +915,7 @@ Instance::Stop Instance::execute(int& percent) {
     const size_t stack_base = vm.sp;
     size_t sp = stack_base;
     size_t pc = pc_;
-    int switchval = 0, cased = 0;
+    int switchval = 0, cased = 0, switch_string = 0;
     id_scan_ = 0;
 
     // The code running and where its privates are: the instance's, or those of
@@ -944,7 +965,7 @@ Instance::Stop Instance::execute(int& percent) {
                 if (arg < 0 || static_cast<size_t>(arg) >= vm.dcb_.procs.size()) fail("Error: Procedimiento desconocido");
                 const ProcDef& callee = vm.dcb_.procs[static_cast<size_t>(arg)];
                 const int params = callee.params;
-                if (vm.v0600_ && !(callee.flags & (kUsesFrame | kUsesLocals | kUsesPublics))) {
+                if (vm.fenix093_ && !(callee.flags & (kUsesFrame | kUsesLocals | kUsesPublics))) {
                     // 0.92's stack call: no instance, the code runs here.
                     Call& c = calls_.emplace_back(Call{arg, 0, callee.privates, pc + 2, 0, op == MN_CALL});
                     c.slot = vm.take_slot(nullptr, &c.privates);
@@ -964,8 +985,9 @@ Instance::Stop Instance::execute(int& percent) {
                 vm.sp = sp;
                 const int child_id = fx::scheduler().spawn_as(std::move(child), vm.type_of(arg));
                 sp = vm.sp;
-                // 0.92 has its caller wait for a function that stopped at a FRAME.
-                if (vm.v0600_ && (callee.flags & kFunction) && fx::scheduler().find(child_id))
+                // 0.92 and BennuGD have the caller wait for a function that
+                // stopped at a FRAME.
+                if (vm.stop_killed_ && (callee.flags & kFunction) && fx::scheduler().find(child_id))
                     fail("Error: la función " + callee.name + " hizo FRAME (no implementado)");
                 if (op == MN_CALL) st[sp++] = value;
                 pc += 2;
@@ -988,6 +1010,10 @@ Instance::Stop Instance::execute(int& percent) {
                 st[sp++] = arg, pc += 2;
                 break;
             case MN_FRAME:
+                // FXI_WATCH=PROCESS in the environment: where it is at each FRAME (debugging).
+                if (static const char* watch = SDL_getenv("FXI_WATCH"); watch && def->name == watch)
+                    std::fprintf(stderr, "%s %d: x=%d y=%d z=%d graph=%d file=%d size=%d flags=%d\n",
+                                 def->name.c_str(), id(), x, y, z, graph, file, size, flags);
                 percent = st[--sp];
                 pc_ = pc + 1;
                 vm.sp = sp;
@@ -1149,6 +1175,16 @@ Instance::Stop Instance::execute(int& percent) {
                 int32_t& v = st[sp - arg - 1];
                 const char c = static_cast<char>(v);
                 v = str.make_used(c ? std::string(1, c) : std::string()), pc += 2;
+                break;
+            }
+            case MN_STRI2CHR: {
+                // string_char(): negative counts from the end; past it, 0.
+                const std::string& s = str.get(st[sp - 2]);
+                int n = st[sp - 1];
+                if (n < 0) n += static_cast<int>(s.size());
+                const int c = n >= 0 && n < static_cast<int>(s.size()) ? static_cast<signed char>(s[static_cast<size_t>(n)]) : 0;
+                str.discard(st[sp - 2]);
+                --sp, st[sp - 1] = c, ++pc;
                 break;
             }
             case MN_CHRSTR: {
@@ -1444,6 +1480,21 @@ Instance::Stop Instance::execute(int& percent) {
                 else pc += 2;
                 break;
             case MN_SWITCH: switchval = st[--sp], cased = 0, ++pc; break;
+            case MN_SWITCH | MN_STRING:
+                if (switch_string) str.discard(switch_string);
+                switch_string = st[--sp], cased = 0, ++pc;
+                break;
+            case MN_CASE | MN_STRING:
+                // i_main.c lets go of the case and of what is below it.
+                --sp;
+                if (str.get(switch_string) == str.get(st[sp])) cased = 2;
+                str.discard(st[sp]), str.discard(st[sp - 1]), ++pc;
+                break;
+            case MN_CASE_R | MN_STRING:
+                sp -= 2;
+                if (str.get(switch_string) >= str.get(st[sp]) && str.get(switch_string) <= str.get(st[sp + 1])) cased = 1;
+                str.discard(st[sp]), str.discard(st[sp + 1]), ++pc;
+                break;
             case MN_CASE:
                 if (switchval == st[--sp]) cased = 2;
                 ++pc;
@@ -1469,7 +1520,7 @@ Instance::Stop Instance::execute(int& percent) {
         // After a whole statement (the shared stack is empty) a process that is
         // no longer running leaves its code there; asleep or frozen it goes on
         // from there once woken. 0.92 only stops a killed one, but at once.
-        if (vm.v0600_) {
+        if (vm.stop_killed_) {
             if (status() == fx::Status::Killed) {
                 pc_ = pc;
                 vm.sp = stack_base;

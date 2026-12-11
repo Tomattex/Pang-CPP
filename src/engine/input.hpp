@@ -47,6 +47,7 @@ bool key(int code);
 int get_joy_position(int axis);
 bool get_joy_button(int button);
 int number_joy();  // joysticks connected
+int joy_numbuttons();  // buttons of the first one, 0 without it
 
 // Everything one machine's devices did during one frame. The game only ever
 // sees input through these, so online play can send them to the other side.

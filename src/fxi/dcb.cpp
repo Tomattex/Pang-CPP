@@ -11,7 +11,8 @@ namespace {
 // Bounds-checked little-endian reads of the file.
 class Reader {
 public:
-    explicit Reader(const std::vector<uint8_t>& d) : d_(d) {}
+    Reader(const std::vector<uint8_t>& d, uint32_t version)
+        : d_(d), version_(version), var_size_(typedef_size(version) + 12) {}
     bool ok() const { return ok_; }
     uint32_t u32(size_t at) {
         if (at + 4 > d_.size()) return fail();
@@ -26,26 +27,25 @@ public:
     }
     TypeDef type(size_t at) {
         TypeDef t;
-        for (int k = 0; k < 6; ++k) t.base[k] = at + k < d_.size() ? d_[at + k] : 0;
-        for (int k = 0; k < 6; ++k) t.count[k] = u32(at + 6 + 4 * k);
-        t.members = u32(at + 30);
+        const int chunks = version_ >= 0x0700 ? 8 : 6;
+        for (int k = 0; k < chunks; ++k) t.base[k] = base_type(version_, at + k < d_.size() ? d_[at + k] : 0);
+        for (int k = 0; k < chunks; ++k) t.count[k] = u32(at + chunks + 4 * k);
+        t.members = u32(at + chunks * 5);
         return t;
     }
     Var var(size_t at) {
         Var v;
         v.type = type(at);
-        v.id = u32(at + TypeDef::kSize);
-        v.offset = u32(at + TypeDef::kSize + 4);
-        v.varspace = u32(at + TypeDef::kSize + 8);
+        v.id = u32(at + var_size_ - 12);
+        v.offset = u32(at + var_size_ - 8);
+        v.varspace = u32(at + var_size_ - 4);
         return v;
     }
     std::vector<Var> vars(size_t at, uint32_t n) {
         std::vector<Var> out;
-        for (uint32_t k = 0; k < n && ok_; ++k) out.push_back(var(at + k * kVarSize));
+        for (uint32_t k = 0; k < n && ok_; ++k) out.push_back(var(at + k * var_size_));
         return out;
     }
-
-    static constexpr size_t kVarSize = TypeDef::kSize + 12;
 
 private:
     uint32_t fail() {
@@ -53,14 +53,17 @@ private:
         return 0;
     }
     const std::vector<uint8_t>& d_;
+    uint32_t version_;
+    size_t var_size_;
     bool ok_ = true;
 };
 
 // The header's fields, in file order after the 8-byte signature.
 enum H {
     Version, NProcs, NFiles, NID, NStrings, NLocStrings, NLocVars, NGloVars, NVarSpaces, SGlobal, SLocal, SText,
-    NImports, NSourceFiles, R1a, R1b, R1c, OProcsTab, OID, OStrings, OText, OGlobal, OGloVars, OLocal, OLocVars,
-    OLocStrings, OVarSpaces, OFilesTab, OImports, OSourceFiles, HeaderFields = OSourceFiles + 4
+    NImports, NSourceFiles, NSysProcsCodes, R1b, R1c, OProcsTab, OID, OStrings, OText, OGlobal, OGloVars, OLocal,
+    OLocVars, OLocStrings, OVarSpaces, OFilesTab, OImports, OSourceFiles, OSysProcsCodes,
+    HeaderFields = OSourceFiles + 4
 };
 
 // DCB_PROC of 0.83/0.84: 12 dwords.
@@ -70,8 +73,23 @@ enum P { ID, NParams, NPriVars, NPriStrings, NSentences, SPrivate, SCode, OPriva
 enum P6 { ID6, Flags6, NParams6, NPriVars6, NPriStrings6, NPubVars6, NPubStrings6, NSentences6, SPrivate6, SPublic6,
           SCode6, OPrivate6, OPriVars6, OPriStrings6, OPublic6, OPubVars6, OPubStrings6, OCode6, OSentences6,
           OExitCode6, ProcFields6 };
+// BennuGD's adds the offset of an error handler.
+constexpr int ProcFields7 = ProcFields6 + 1;
 
 }  // namespace
+
+size_t typedef_size(uint32_t version) { return version >= 0x0700 ? 44 : 34; }
+
+uint8_t base_type(uint32_t version, uint8_t t) {
+    if (version < 0x0700) return t;
+    switch (t) {  // TYPE_INT, TYPE_DWORD...
+        case 1: case 2: return T_DWORD;
+        case 3: case 4: return T_WORD;
+        case 5: case 6: case 8: return T_BYTE;
+        case 9: return T_FLOAT;
+        default: return t;  // undefined, string, array, struct, pointer: the same numbers
+    }
+}
 
 std::string Dcb::name_of(uint32_t id) const {
     auto it = ids.find(id);
@@ -84,11 +102,12 @@ std::optional<Dcb> load_dcb(const std::vector<uint8_t>& data, std::string& error
         error = "no es un programa de Fénix (.dcb)";
         return std::nullopt;
     }
-    Reader r(data);
     uint32_t h[HeaderFields];
-    for (int k = 0; k < HeaderFields; ++k) h[k] = r.u32(8 + 4 * k);
-    const bool v6 = (h[Version] & 0xff00) == 0x0600;
-    if ((h[Version] & 0xff00) > 0x0100 && !v6) {
+    for (int k = 0; k < HeaderFields; ++k)
+        h[k] = data[8 + 4 * k] | data[9 + 4 * k] << 8 | data[10 + 4 * k] << 16 | static_cast<uint32_t>(data[11 + 4 * k]) << 24;
+    Reader r(data, h[Version]);
+    const bool v6 = (h[Version] & 0xff00) == 0x0600, v7 = (h[Version] & 0xff00) == 0x0700;
+    if ((h[Version] & 0xff00) > 0x0100 && !v6 && !v7) {
         error = "es de una versión de Fénix que este intérprete no lee (DCB " + std::to_string(h[Version] >> 8) + ")";
         return std::nullopt;
     }
@@ -125,11 +144,12 @@ std::optional<Dcb> load_dcb(const std::vector<uint8_t>& data, std::string& error
     for (uint32_t n = 0; n < h[NProcs] && r.ok(); ++n) {
         uint32_t p[ProcFields];
         ProcDef proc;
-        if (v6) {
-            uint32_t q[ProcFields6];
-            for (int k = 0; k < ProcFields6; ++k) q[k] = r.u32(h[OProcsTab] + 4 * (ProcFields6 * n + k));
-            if (q[NPubVars6] || q[OExitCode6]) {
-                error = "usa variables públicas u ONEXIT, que este intérprete todavía no tiene";
+        if (v6 || v7) {
+            const int fields = v7 ? ProcFields7 : ProcFields6;
+            uint32_t q[ProcFields7];
+            for (int k = 0; k < fields; ++k) q[k] = r.u32(h[OProcsTab] + 4 * (fields * n + k));
+            if (q[NPubVars6] || q[OExitCode6] || (v7 && q[ProcFields6])) {
+                error = "usa variables públicas, ONEXIT u ONERROR, que este intérprete todavía no tiene";
                 return std::nullopt;
             }
             proc.flags = q[Flags6];
@@ -151,6 +171,13 @@ std::optional<Dcb> load_dcb(const std::vector<uint8_t>& data, std::string& error
         proc.vars = r.vars(p[OPriVars], p[NPriVars]);
         if (static_cast<size_t>(proc.params) * 4 > proc.privates.size()) proc.privates.resize(proc.params * 4u);
         dcb.procs.push_back(std::move(proc));
+    }
+    // BennuGD names the system functions it calls: code, name, parameters.
+    for (uint32_t k = 0, at = h[OSysProcsCodes]; v7 && k < h[NSysProcsCodes] && r.ok(); ++k) {
+        const uint32_t id = r.u32(at), params = r.u32(at + 8), code = r.u32(at + 12);
+        const std::vector<uint8_t> types = r.bytes(at + 16, params);
+        dcb.sysprocs[static_cast<int>(code)] = {dcb.name_of(id), std::string(types.begin(), types.end())};
+        at += 16 + params;
     }
     if (!r.ok() || dcb.procs.empty()) {
         error = "el archivo está cortado o dañado";

@@ -39,6 +39,7 @@ bool save_png(int file, int graph, std::string_view path);
 void drawing_map(int file, int graph);
 void drawing_color(int color565);
 void draw_fcircle(int x, int y, int radius);
+void draw_box(int x0, int y0, int x1, int y1);  // filled, BennuGD
 
 // Copies a w x h block at (x, y) of map `src_graph` (0 = background) into
 // `dst_graph` at (dst_x, dst_y). flags: 1/2 mirror, 128 = also copy colour 0.

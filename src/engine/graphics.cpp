@@ -10,6 +10,13 @@
 
 namespace fx {
 
+namespace {
+bool g_true_color = false;
+}  // namespace
+
+void set_true_color(bool on) { g_true_color = on; }
+bool true_color() { return g_true_color; }
+
 int rgb(int r, int g, int b) {
     return argb_to_565(0xff000000u | (uint32_t(r & 0xff) << 16) | (uint32_t(g & 0xff) << 8) | uint32_t(b & 0xff));
 }
@@ -177,9 +184,10 @@ std::unique_ptr<Library> parse_fpg(const std::vector<uint8_t>& data) {
     static constexpr uint8_t kMagicTail[] = {0x1a, 0x0d, 0x0a, 0x00};
     if (data.size() < 8 || std::memcmp(data.data() + 3, kMagicTail, 4) != 0) return nullptr;
 
+    const bool is32 = std::memcmp(data.data(), "f32", 3) == 0;  // BennuGD's
     const bool is16 = std::memcmp(data.data(), "f16", 3) == 0;
     const bool is8 = std::memcmp(data.data(), "fpg", 3) == 0;
-    if (!is16 && !is8) return nullptr;
+    if (!is32 && !is16 && !is8) return nullptr;
 
     Reader r(data);
     r.take(8);
@@ -190,7 +198,7 @@ std::unique_ptr<Library> parse_fpg(const std::vector<uint8_t>& data) {
     }
 
     auto lib = std::make_unique<Library>();
-    const int bpp = is16 ? 2 : 1;
+    const int bpp = is32 ? 4 : is16 ? 2 : 1;
     while (r.has(64)) {
         const int code = r.i32();
         r.take(4 + 32 + 12);  // record size, description, file name
@@ -204,7 +212,12 @@ std::unique_ptr<Library> parse_fpg(const std::vector<uint8_t>& data) {
             m->set_control_point(i, {px, py});
         }
         uint32_t* out = m->pixels();
-        if (is16) {
+        if (is32) {
+            const uint8_t* src = r.take(size_t(w) * h * 4);
+            for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
+                out[i] = src[i * 4] | src[i * 4 + 1] << 8 | src[i * 4 + 2] << 16 | uint32_t(src[i * 4 + 3]) << 24;
+            m->set_depth(32);
+        } else if (is16) {
             const uint8_t* src = r.take(size_t(w) * h * 2);
             for (size_t i = 0, n = size_t(w) * h; i < n; ++i) out[i] = rgb565_to_argb(src[i * 2] | (src[i * 2 + 1] << 8));
         } else {
@@ -307,8 +320,15 @@ int Graphics::load_image(std::string_view fenix_path) {
     }
     auto m = std::make_unique<Map>(w, h);
     uint32_t* out = m->pixels();
-    for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
-        out[i] = image_to_fenix_pixel(px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3]);
+    if (g_true_color) {
+        // BennuGD keeps the pixels as they are (an opaque black is not 0).
+        for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
+            out[i] = uint32_t(px[i * 4 + 3]) << 24 | px[i * 4] << 16 | px[i * 4 + 1] << 8 | px[i * 4 + 2];
+        m->set_depth(32);
+    } else {
+        for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
+            out[i] = image_to_fenix_pixel(px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3]);
+    }
     stbi_image_free(px);
     m->mark_dirty();
     const int code = add_map(std::move(m));
@@ -387,7 +407,11 @@ void unload_fpg(int file) { graphics().unload_fpg(file); }
 int load_png(std::string_view path) { return graphics().load_image(path); }
 int load_image(std::string_view path) { return graphics().load_image(path); }
 int load_map(std::string_view path) { return graphics().load_map(path); }
-int new_map(int width, int height, int /*depth*/) { return graphics().new_map(width, height); }
+int new_map(int width, int height, int depth) {
+    const int code = graphics().new_map(width, height);
+    if (Map* m = map(0, code)) m->set_depth(depth);
+    return code;
+}
 void unload_map(int file, int graph) { graphics().unload_map(file, graph); }
 
 int graphic_info(int file, int graph, int info) {
@@ -404,11 +428,15 @@ int graphic_info(int file, int graph, int info) {
 
 int map_get_pixel(int file, int graph, int x, int y) {
     const Map* m = map(file, graph);
-    return m ? argb_to_565(m->pixel(x, y)) : 0;
+    if (!m) return 0;
+    if (g_true_color && m->depth() == 32) return static_cast<int>(m->pixel(x, y));
+    return argb_to_565(m->pixel(x, y));
 }
 
 void map_put_pixel(int file, int graph, int x, int y, int color) {
-    if (Map* m = map(file, graph)) m->set_pixel(x, y, rgb565_to_argb(color));
+    Map* m = map(file, graph);
+    if (!m) return;
+    m->set_pixel(x, y, g_true_color && m->depth() == 32 ? static_cast<uint32_t>(color) : rgb565_to_argb(color));
 }
 
 void map_put(int file, int dest_graph, int src_graph, int x, int y) {

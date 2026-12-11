@@ -329,4 +329,88 @@ inline uint32_t mix888(const Ink& k, uint32_t src, uint32_t dst) {
     return out;
 }
 
+// --- BennuGD's 32-bit spans (libblit's draw_span_32to32*) --------------------
+// 0 is the only transparent pixel; the others are mixed by their alpha, and by
+// the process's alpha too when it is translucent; ABLEND/SBLEND first add or
+// subtract (oddly: below + above - 256) and then mix. The result keeps the
+// higher of both alphas.
+namespace detail {
+
+inline uint32_t mix32(uint32_t c, uint32_t d, uint32_t f, uint32_t f2) {
+    const uint32_t r = ((((c & 0xff0000) * f) + ((d & 0xff0000) * f2)) >> 8) & 0xff0000;
+    const uint32_t g = ((((c & 0xff00) * f) + ((d & 0xff00) * f2)) >> 8) & 0xff00;
+    const uint32_t b = ((((c & 0xff) * f) + ((d & 0xff) * f2)) >> 8) & 0xff;
+    return r | g | b;
+}
+
+inline uint32_t additive32(uint32_t a, uint32_t b) {
+    uint32_t r = (b & 0xff0000) + (a & 0xff0000), g = (b & 0xff00) + (a & 0xff00), bl = (b & 0xff) + (a & 0xff);
+    if (r & 0xff00ffff) r = 0xff0000;
+    if (g & 0xffff00ff) g = 0xff00;
+    if (bl & 0xffffff00) bl = 0xff;
+    return r | g | bl;
+}
+
+inline uint32_t subtractive32(uint32_t a, uint32_t b) {
+    uint32_t r = (b & 0xff0000) + (a & 0xff0000) - 0x1000000, g = (b & 0xff00) + (a & 0xff00) - 0x10000,
+             bl = (b & 0xff) + (a & 0xff) - 0x100;
+    if (r & 0xff00ffff) r = 0;
+    if (g & 0xffff00ff) g = 0;
+    if (bl & 0xffffff00) bl = 0;
+    return r | g | bl;
+}
+
+}  // namespace detail
+
+// How a 32-bit graphic lands: gr_blit()'s choice of span from the flags (B_ALPHA
+// with the alpha in bits 8-15, B_TRANSLUCENT, B_ABLEND, B_SBLEND, B_NOCOLORKEY).
+struct Ink32 {
+    enum Kind { kPlain, kTranslucent, kBlend, kTransBlend, kCopy } kind = kPlain;
+    bool subtract = false;
+    uint32_t factor = 255, factor2 = 0;
+};
+
+inline Ink32 ink32(int flags) {
+    Ink32 k;
+    bool translucent = false;
+    if (flags & B_ALPHA) {
+        k.factor = ((flags >> 8) & 0xff) >> ((flags & B_TRANSLUCENT) ? 1 : 0);
+        k.factor2 = 255 - k.factor;
+        translucent = true;
+    } else if (flags & B_TRANSLUCENT) {
+        k.factor = k.factor2 = 128;
+        translucent = true;
+    }
+    const bool blend = flags & (B_ABLEND | B_SBLEND);
+    k.subtract = !(flags & B_ABLEND) && (flags & B_SBLEND);
+    if (translucent) k.kind = blend ? Ink32::kTransBlend : Ink32::kTranslucent;
+    else if (blend) k.kind = Ink32::kBlend;
+    else if (flags & B_NOCOLORKEY) k.kind = Ink32::kCopy;
+    return k;
+}
+
+// The pixel `d` ends up as with `c` drawn on it.
+inline uint32_t mix32(const Ink32& k, uint32_t c, uint32_t d) {
+    if (k.kind == Ink32::kCopy) return c;
+    if (!c) return d;
+    const uint32_t a = c >> 24, alpha = std::max(c & 0xff000000u, d & 0xff000000u);
+    const auto blended = [&] { return k.subtract ? detail::subtractive32(c, d) : detail::additive32(c, d); };
+    // The libblit 2.1 shipped with mixes opaque pixels too (later versions copy
+    // them): c * 255 / 256, one level darker, as captures of it show.
+    switch (k.kind) {
+        case Ink32::kPlain:
+            return alpha | detail::mix32(c, d, a, 255 - a);
+        case Ink32::kBlend:
+            return alpha | detail::mix32(blended(), d, a, 255 - a);
+        default: {
+            const uint32_t src = k.kind == Ink32::kTransBlend ? blended() : c;
+            if (a != 0xff) {
+                const uint32_t f = a * k.factor / 255;
+                return alpha | detail::mix32(src, d, f, 255 - f);
+            }
+            return alpha | detail::mix32(src, d, k.factor, k.factor2);
+        }
+    }
+}
+
 }  // namespace fx::blit

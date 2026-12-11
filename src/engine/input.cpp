@@ -101,6 +101,8 @@ int number_joy() {
     return count;
 }
 
+int joy_numbuttons() { return g_joystick ? SDL_GetNumJoystickButtons(g_joystick) : 0; }
+
 namespace input {
 
 void init() {

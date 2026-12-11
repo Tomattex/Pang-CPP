@@ -153,13 +153,16 @@ protected:
     // The same two with a type known only at run time (spawn_as()).
     int collision(TypeId t) { return scan_type(t, true); }
     int get_id(TypeId t) { return scan_type(t, false); }
+    // BennuGD's collision_box(): the same, with the boxes meeting as enough.
+    int collision_box(TypeId t) { return scan_type(t, true, true); }
+    int collision_box(int other);
 
     void let_me_alone();
 
 private:
     friend class Scheduler;
 
-    int scan_type(TypeId t, bool collide);
+    int scan_type(TypeId t, bool collide, bool box_only = false);
 
     int id_ = 0;
     TypeId type_ = nullptr;

@@ -23,7 +23,8 @@ namespace {
 
 // fxi 0.84's table (the same in PiX Pang 1.0, 1.5 and 2.0's interpreters),
 // 0.83's (the 2003 demos') and 0.93's (2.1's): the same functions, numbered
-// differently, and some more in 0.93.
+// differently, and some more in 0.93. BennuGD's programs bring their own list
+// with the names (Dcb::sysprocs).
 struct Entry {
     int code;
     const char* name;
@@ -42,8 +43,14 @@ constexpr Entry kTable093[] = {
 constexpr int kFirstInstance = 65537;
 bool g_force_window = false;
 
-void set_mode(int w, int h, int depth) {
+void set_mode(Vm& vm, int w, int h, int depth) {
     if (g_force_window) fx::full_screen = false;
+    // BennuGD draws in 32 bits when asked (2.1), otherwise in 16 like Fénix
+    // (the GitHub pre-2.1): its graphics depend on it, so it is set first.
+    if (vm.dcb().version >= 0x0700) {
+        fx::set_true_color(depth == 32);
+        if (depth == 32) fx::set_colors16(false);
+    }
     if (h) fx::set_mode(w, h, depth);
     else fx::set_mode(w);  // the m800x600 kind
 }
@@ -67,9 +74,27 @@ int32_t change_dir(Vm& vm, int32_t id) {
     return 0;
 }
 
-// The joystick functions that take a joystick number: -1 when it is not there.
-// The runtime reads the first one only, which is the one 2.1 asks for.
-int32_t joy(int n, int32_t value) { return n == 0 && fx::number_joy() > 0 ? value : -1; }
+// The joystick functions that take a joystick number: -1 when it is not there
+// (0 in BennuGD). The runtime reads the first one only, which is the one 2.1
+// asks for.
+int32_t joy(Vm& vm, int n, int32_t value) {
+    if (n == 0 && fx::number_joy() > 0) return value;
+    return vm.dcb().version >= 0x0700 ? 0 : -1;
+}
+
+// BennuGD's string_find(): where `what` is in `s` from `first` (negative:
+// from the end), -1 if it is not.
+int32_t find(const std::string& s, const std::string& what, int first) {
+    if (first < 0) {
+        first += static_cast<int>(s.size());
+        if (first < 0) return -1;
+    } else if (first >= static_cast<int>(s.size())) {
+        return -1;
+    }
+    if (what.empty()) return first < static_cast<int>(s.size()) ? first : -1;
+    const size_t at = s.find(what, static_cast<size_t>(first));
+    return at == std::string::npos ? -1 : static_cast<int32_t>(at);
+}
 
 // string_substr() of 0.83b.
 std::string substr(const std::string& s, int first, int last) {
@@ -102,6 +127,12 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
              if (a[0] == 0) return self.next_any();
              if (a[0] < 0 || static_cast<size_t>(a[0]) >= vm.dcb().procs.size()) return 0;
              return self.next_of(vm.type_of(a[0]));
+         }},
+        {"COLLISION_BOX(I)",
+         [](Vm& vm, Instance& self, int32_t* a) {
+             if (a[0] >= kFirstInstance) return self.box_with(a[0]);
+             if (a[0] <= 0 || static_cast<size_t>(a[0]) >= vm.dcb().procs.size()) return 0;
+             return self.box_with(vm.type_of(a[0]));
          }},
         {"COLLISION(I)",
          [](Vm& vm, Instance& self, int32_t* a) {
@@ -136,13 +167,27 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
         {"GET_JOY_BUTTON(I)", [](Vm&, Instance&, int32_t* a) { return fx::get_joy_button(a[0]) ? 1 : 0; }},
         {"GET_JOY_POSITION(I)", [](Vm&, Instance&, int32_t* a) { return fx::get_joy_position(a[0]); }},
         {"NUMBER_JOY()", [](Vm&, Instance&, int32_t*) { return fx::number_joy(); }},
-        {"GET_JOY_BUTTON(II)", [](Vm&, Instance&, int32_t* a) { return joy(a[0], fx::get_joy_button(a[1]) ? 1 : 0); }},
-        {"GET_JOY_POSITION(II)", [](Vm&, Instance&, int32_t* a) { return joy(a[0], fx::get_joy_position(a[1])); }},
+        {"GET_JOY_BUTTON(II)", [](Vm& vm, Instance&, int32_t* a) { return joy(vm, a[0], fx::get_joy_button(a[1]) ? 1 : 0); }},
+        {"GET_JOY_POSITION(II)", [](Vm& vm, Instance&, int32_t* a) { return joy(vm, a[0], fx::get_joy_position(a[1])); }},
+        // BennuGD's names for the same, and what the runtime does not follow
+        // (hats: centred).
+        {"JOY_GETBUTTON(II)", [](Vm& vm, Instance&, int32_t* a) { return joy(vm, a[0], fx::get_joy_button(a[1]) ? 1 : 0); }},
+        {"JOY_GETAXIS(II)", [](Vm& vm, Instance&, int32_t* a) { return joy(vm, a[0], fx::get_joy_position(a[1])); }},
+        {"JOY_NUMBUTTONS(I)", [](Vm& vm, Instance&, int32_t* a) { return joy(vm, a[0], fx::joy_numbuttons()); }},
+        {"JOY_GETHAT(II)", [](Vm&, Instance&, int32_t*) { return 0; }},
+        // mod_multi: no touch screen here.
+        {"MULTI_INFO(IS)", [](Vm&, Instance&, int32_t*) { return 0; }},
         {"SELECT_JOY(I)", [](Vm&, Instance&, int32_t* a) { fx::select_joy(a[0]); return 1; }},
 
         // --- Screen and graphics ---
-        {"SET_MODE(I)", [](Vm&, Instance&, int32_t* a) { set_mode(a[0], 0, 0); return 1; }},
-        {"SET_MODE(III)", [](Vm&, Instance&, int32_t* a) { set_mode(a[0], a[1], a[2]); return 1; }},
+        {"SET_MODE(I)", [](Vm& vm, Instance&, int32_t* a) { set_mode(vm, a[0], 0, 0); return 1; }},
+        {"SET_MODE(III)", [](Vm& vm, Instance&, int32_t* a) { set_mode(vm, a[0], a[1], a[2]); return 1; }},
+        {"SET_MODE(IIII)",
+         [](Vm& vm, Instance&, int32_t* a) {
+             if (a[3] & 0x0200) fx::full_screen = true;  // MODE_FULLSCREEN, besides FULL_SCREEN
+             set_mode(vm, a[0], a[1], a[2]);
+             return 1;
+         }},
         {"SET_FPS(II)", [](Vm&, Instance&, int32_t* a) { fx::set_fps(a[0], a[1]); return 1; }},
         {"SET_TITLE(S)", [](Vm& vm, Instance&, int32_t* a) { fx::set_title(utf8(vm, a[0])); return 1; }},
         {"SET_ICON(II)", [](Vm&, Instance&, int32_t* a) { fx::set_icon(a[0], a[1]); return 1; }},
@@ -164,6 +209,7 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
              return 1;
          }},
         {"MAP_GET_PIXEL(IIII)", [](Vm&, Instance&, int32_t* a) { return fx::map_get_pixel(a[0], a[1], a[2], a[3]); }},
+        {"MAP_PUT_PIXEL(IIIII)", [](Vm&, Instance&, int32_t* a) { fx::map_put_pixel(a[0], a[1], a[2], a[3], a[4]); return 1; }},
         {"MAP_BLOCK_COPY(IIIIIIIIII)",
          [](Vm&, Instance&, int32_t* a) {
              fx::map_block_copy(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9]);
@@ -181,6 +227,7 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
         {"DRAWING_MAP(II)", [](Vm&, Instance&, int32_t* a) { fx::drawing_map(a[0], a[1]); return 1; }},
         {"DRAWING_COLOR(I)", [](Vm&, Instance&, int32_t* a) { fx::drawing_color(a[0]); return 1; }},
         {"DRAW_FCIRCLE(III)", [](Vm&, Instance&, int32_t* a) { fx::draw_fcircle(a[0], a[1], a[2]); return 1; }},
+        {"DRAW_BOX(IIII)", [](Vm&, Instance&, int32_t* a) { fx::draw_box(a[0], a[1], a[2], a[3]); return 1; }},
         {"START_SCROLL(IIIIII)",
          [](Vm&, Instance&, int32_t* a) {
              fx::start_scroll(a[0], a[1], a[2], a[3], a[4], a[5]);
@@ -250,6 +297,12 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
         {"FGETS(I)",
          [](Vm& vm, Instance&, int32_t* a) {
              if (vm.dcb().version < 0x0600) return new_string(vm, to_latin1(fx::fgets(a[0])));
+             if (vm.dcb().version >= 0x0700) {
+                 // BennuGD's: the line without its CR and LF, nothing else touched.
+                 std::string line = fx::read_line(a[0]);
+                 for (int k = 0; k < 2 && !line.empty() && (line.back() == '\n' || line.back() == '\r'); ++k) line.pop_back();
+                 return new_string(vm, line);
+             }
              // 0.92's file_gets(): a backslash goes ("\n" makes a newline) and
              // the line ends before its '\n'. The CR before it goes too: 2.1's
              // interpreter (0.93) shows no trace of it.
@@ -269,6 +322,13 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
              return new_string(vm, line);
          }},
         {"FILE_EXISTS(S)", [](Vm& vm, Instance&, int32_t* a) { return fx::file_exists(utf8(vm, a[0])) ? 1 : 0; }},
+        {"FEXISTS(S)", [](Vm& vm, Instance&, int32_t* a) { return fx::file_exists(utf8(vm, a[0])) ? 1 : 0; }},
+        {"FEOF(I)", [](Vm&, Instance&, int32_t* a) { return fx::feof(a[0]) ? 1 : 0; }},
+        // mod_sys: 2.1 only runs a language.bat it does not ship (to find the
+        // system's language), which fails: so does this, without running anything.
+        {"EXEC(ISIP)", [](Vm&, Instance&, int32_t*) { return -1; }},
+        {"FIND(SS)", [](Vm& vm, Instance&, int32_t* a) { return find(text(vm, a[0]), text(vm, a[1]), 0); }},
+        {"FIND(SSI)", [](Vm& vm, Instance&, int32_t* a) { return find(text(vm, a[0]), text(vm, a[1]), a[2]); }},
         {"MKDIR(S)",
          [](Vm& vm, Instance&, int32_t* a) {
              const bool ok = fx::mkdir(utf8(vm, a[0]));
@@ -375,7 +435,11 @@ void add(int code, const char* name, const char* params) {
 void setup_sysprocs(const Vm& vm) {
     table().clear();
     by_code().clear();
-    table().reserve(std::size(kTable093) + 8);
+    table().reserve(std::max(std::size(kTable093), vm.dcb().sysprocs.size()) + 8);
+    if (vm.dcb().version >= 0x0700) {
+        for (const auto& [code, f] : vm.dcb().sysprocs) add(code, f.name.c_str(), f.params.c_str());
+        return;
+    }
     const bool v0600 = vm.dcb().version >= 0x0600;
     if (vm.dcb().version < 0x0100)
         for (const Entry& e : kTable083) add(e.code, e.name, e.params);

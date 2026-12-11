@@ -111,8 +111,8 @@ runtime, así que se dibuja igual que el juego, con el puntero y los sonidos del
 ## Otras versiones (agregado del port)
 
 Las versiones anteriores de PiX Pang no están traducidas: corren tal como se compilaron, en
-`pixpang-fxi.exe` (`src/fxi/`), un intérprete del bytecode de Fénix 0.83, 0.84 y 0.93 hecho
-sobre el mismo runtime. Es el `i_main.c` de Fénix 0.83b (el fuente más cercano al 0.84 que las compiló):
+`pixpang-fxi.exe` (`src/fxi/`), un intérprete del bytecode de Fénix 0.83, 0.84 y 0.93 y de
+BennuGD 1.0, hecho sobre el mismo runtime. Es el `i_main.c` de Fénix 0.83b (el fuente más cercano al 0.84 que las compiló):
 cada proceso del `.dcb` es un proceso del planificador del port, sus variables predefinidas
 (`x`, `graph`, `father`, `mouse.x`, `timer[]`...) son los campos y globales del runtime
 (encontrados por nombre en las tablas del `.dcb`) y las funciones del sistema son las mismas
@@ -128,7 +128,7 @@ pixpang-fxi.exe "versiones\PiX Pang 1.6d\pixpang.dcb" [--window] [--colores16]
 - **`versiones/`**: una carpeta por versión, con su `.dcb` y sus datos (sin los ejecutables
   viejos). Cada una guarda sus opciones y récords en su carpeta (la 2.1, como la original, en
   `%APPDATA%\.PiXJuegos\PiXPang`). Corren las dos demos 0.6 de 2003, 1.0, 1.5, 1.6b, 1.6c,
-  1.6d, PiX Super Pang 2.0 y la 2.1 de Fénix.
+  1.6d, PiX Super Pang 2.0, las dos 2.1 (Fénix y BennuGD) y la pre-2.1 de GitHub (BennuGD).
 - **Demos 0.6 (Fénix 0.83)**: sus `.dcb` no traen los nombres de las variables, así que las
   predefinidas van en los lugares fijos de 0.83 (otro orden que en 0.84), con su propia tabla de
   funciones; y como 0.83 dibujaba la pantalla entera en cada cuadro, sin zonas, se dibuja así.
@@ -149,7 +149,19 @@ pixpang-fxi.exe "versiones\PiX Pang 1.6d\pixpang.dcb" [--window] [--colores16]
   el menú). Tiene `cd()`, `chdir()`, `getenv()`, `split()` y el `shell()` de `exec.dll`; la
   partida en red por línea de comandos (`net.dll`) no está. Logo, menú y marcadores dan
   iguales a su intérprete original.
-- **Falta**: la 2.1 de BennuGD (otro formato de `.dcb`).
+- **2.1 y pre-2.1 (BennuGD 1.0)**: su `.dcb` (0x0710) numera como 0.93 y trae los nombres de
+  las funciones del sistema que usa, que se buscan por nombre. A diferencia de 0.93 toda llamada
+  es un proceso, `STRI2CHR` da un número, los tipos tienen otra numeración (8 trozos por tipo)
+  y `save()` guarda todas las cadenas de un array. La 2.1 dibuja en 32 bits: FPG `f32`,
+  imágenes con su alfa, solo el píxel 0 es transparente y cada píxel se mezcla con su alfa como
+  la `libblit` que trae (que mezcla también los opacos: todo queda un nivel más oscuro, como en
+  sus capturas). Copiar un gráfico de 32 bits a un mapa de otra profundidad no hace nada, igual
+  que allá. La pre-2.1 pide la profundidad por defecto, 16 bits, y va por el camino de Fénix.
+  Logo, menú y pantallas de juego dan iguales a sus intérpretes originales, salvo los fondos JPG
+  (±1-2 niveles en algunos píxeles: otro decodificador) y unos píxeles casi negros del logo de
+  Fénix en la pre-2.1. Sin pantalla táctil (`mod_multi`) ni `exec()`.
+- `FXI_TRACE=1` en el entorno escribe cada llamada al sistema; `FXI_WATCH=PROCESO`, dónde está
+  ese proceso en cada FRAME.
 
 ## Colores de 16 bits (agregado del port)
 

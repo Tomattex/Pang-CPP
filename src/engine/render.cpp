@@ -82,6 +82,18 @@ Canvas canvas(Map& m) { return {m.pixels(), m.width(), m.height()}; }
 void blit_map(Canvas dst, const blit::Region& clip, const Map& m, int x, int y, int flags, int angle, int scalex,
               int scaley) {
     m.analyzed();
+    if (true_color()) {
+        const blit::Ink32 k = blit::ink32(flags);
+        const auto put = [&](int px, int py, uint32_t c) {
+            uint32_t& d = dst.px[static_cast<size_t>(py) * dst.w + px];
+            d = blit::mix32(k, c, d);
+        };
+        if (angle || scalex != 100 || scaley != 100)
+            blit::rotated(m, clip, dst.w, dst.h, x, y, flags, angle, scalex, scaley, put);
+        else
+            blit::plain(m, clip, dst.w, dst.h, x, y, flags, put);
+        return;
+    }
     const blit::Ink k = blit::ink(flags, alpha_steps);
     const bool key = !(flags & blit::B_NOCOLORKEY), c16 = colors16();
     const auto put = [&](int px, int py, uint32_t c) {
@@ -648,7 +660,9 @@ void drawing_map(int file, int graph) {
     if (file == 0 && graph == 0) g_background_black = false;
 }
 
-void drawing_color(int color565) { g_drawing_color = rgb565_to_argb(color565); }
+void drawing_color(int color565) {
+    g_drawing_color = true_color() ? static_cast<uint32_t>(color565) : rgb565_to_argb(color565);
+}
 
 void draw_fcircle(int x, int y, int radius) {
     Map* m = target_map(g_drawing_file, g_drawing_graph);
@@ -659,12 +673,26 @@ void draw_fcircle(int x, int y, int radius) {
     }
 }
 
+void draw_box(int x0, int y0, int x1, int y1) {
+    Map* m = target_map(g_drawing_file, g_drawing_graph);
+    if (!m) return;
+    if (x0 > x1) std::swap(x0, x1);
+    if (y0 > y1) std::swap(y0, y1);
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) m->set_pixel(x, y, g_drawing_color);
+}
+
 void map_block_copy(int file, int dst_graph, int dst_x, int dst_y, int src_graph, int x, int y, int w, int h,
                     int flags) {
     Map* dst = target_map(file, dst_graph);
     const Map* src = target_map(file, src_graph);
     if (!dst || !src || w <= 0 || h <= 0) return;
+    // BennuGD's blitter has no way from a 32-bit graphic to another depth: it
+    // copies nothing.
+    if (true_color() && src->depth() == 32 && dst->depth() != 32) return;
     const bool copy_zero = flags & 128;
+    const bool bennu32 = true_color() && src->depth() == 32;
+    const blit::Ink32 ink = blit::ink32(flags);
     for (int j = 0; j < h; ++j)
         for (int i = 0; i < w; ++i) {
             const int sx = (flags & 1) ? x + w - 1 - i : x + i, sy = (flags & 2) ? y + h - 1 - j : y + j;
@@ -672,7 +700,8 @@ void map_block_copy(int file, int dst_graph, int dst_x, int dst_y, int src_graph
             if (sx < 0 || sy < 0 || sx >= src->width() || sy >= src->height()) continue;
             if (dx < 0 || dy < 0 || dx >= dst->width() || dy >= dst->height()) continue;
             const uint32_t c = src->pixel(sx, sy);
-            if ((c >> 24) || copy_zero) dst->set_pixel(dx, dy, c);
+            if (bennu32) dst->set_pixel(dx, dy, blit::mix32(ink, c, dst->pixel(dx, dy)));  // as gr_blit() does
+            else if ((c >> 24) || copy_zero) dst->set_pixel(dx, dy, c);
         }
 }
 

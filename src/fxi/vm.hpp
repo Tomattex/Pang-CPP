@@ -23,6 +23,8 @@
 // knows about: a process stops as soon as it is killed, wherever it is (and
 // only then: asleep or frozen it goes on until FRAME), and one that uses no
 // FRAME, locals or publics is not an instance but runs inside its caller.
+// BennuGD 1.0 (the other 2.1) numbers them as 0.93 and also stops a killed
+// process at once, but every call is a new instance again.
 #include <cstdint>
 #include <deque>
 #include <memory>
@@ -70,6 +72,8 @@ public:
     // The runtime's process calls, for the system functions.
     int collision_with(int other) { return collision(other); }
     int collision_with(fx::TypeId t) { return collision(t); }
+    int box_with(int other) { return collision_box(other); }
+    int box_with(fx::TypeId t) { return collision_box(t); }
     int next_of(fx::TypeId t) { return get_id(t); }
     int next_any();  // get_id(0): every instance in turn, of any type
     void alone() { let_me_alone(); }
@@ -179,7 +183,9 @@ private:
     size_t load_type(const std::vector<uint8_t>& in, size_t& pos, uint32_t address, const TypeDef& t);
 
     Dcb dcb_;
-    bool v0600_;  // Fénix 0.92/0.93's semantics (see the top)
+    bool fenix093_;     // Fénix 0.92/0.93's program (DCB 0x0600)
+    bool bennu_;        // BennuGD's (0x0710)
+    bool stop_killed_;  // either: a killed process stops at once
     std::vector<uint8_t> globals_;
     std::vector<Slot> slots_;
     std::vector<int> free_slots_;
