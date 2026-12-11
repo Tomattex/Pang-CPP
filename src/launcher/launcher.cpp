@@ -151,10 +151,11 @@ constexpr const char* kInterpreter = "pixpang-fxi";
 #endif
 
 // The versions there are to play: the port's 2.0 (the translated game, with
-// online play and replays) and every folder of versiones/ with a compiled
-// Fénix program in it, which runs on the interpreter (src/fxi).
+// online play and replays), the original 2.0 (the game folder's own
+// pixpang.dcb, with the same saves) and every folder of versiones/ with a
+// compiled Fénix program in it; all but the first run on the interpreter (src/fxi).
 struct Version {
-    std::string folder;  // in versiones/, "" for the port's 2.0
+    std::string folder;  // in versiones/; "" for the port's 2.0, "." for the original's
     std::string shown;   // its name without "PiX Pang "
     fs::path dcb;
 };
@@ -162,7 +163,10 @@ std::vector<Version> versions;
 size_t chosen = 0;
 
 void find_versions() {
-    versions = {{"", "2.0", {}}};
+    versions = {{"", "2.0 (2026 C++ Port)", {}}};
+    std::error_code exists;
+    if (fs::is_regular_file(data_dir() / "pixpang.dcb", exists))
+        versions.push_back({".", "2.0 (original)", data_dir() / "pixpang.dcb"});
     std::vector<Version> found;
     std::error_code ec;
     for (const auto& dir : fs::directory_iterator(data_dir() / "versiones", ec)) {

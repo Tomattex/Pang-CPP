@@ -103,8 +103,9 @@ runtime, así que se dibuja igual que el juego, con el puntero y los sonidos del
   arranca con el tutorial; mientras tanto se pasa `--window`) y colores de 16 bits
   (`video.cfg`, que el launcher también aplica a sí mismo). Los textos salen del `.lng` del
   idioma del juego.
-- **Versión**: la 2.0 del port o cualquiera de `versiones/` (ver abajo); un clic pasa a la
-  siguiente y queda guardada en `launcher.cfg`. Con otra versión, **play** la abre en el
+- **Versión**: la 2.0 del port ("2.0 (2026 C++ Port)"), la 2.0 original (el `pixpang.dcb` de
+  la carpeta del juego en el intérprete, con las mismas partidas y opciones) o cualquiera de
+  `versiones/` (ver abajo); un clic pasa a la siguiente y queda guardada en `launcher.cfg`. Con otra versión, **play** la abre en el
   intérprete con los ajustes de pantalla completa y 16 bits, y **online**/**replays** se apagan
   (son de la 2.0 del port).
 - **Barra de piedra**: enlaces a pix.toms3.cc y a PiXJuegos.
