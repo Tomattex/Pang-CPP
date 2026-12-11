@@ -1,4 +1,5 @@
 # PiX Pang 2.0 — port a C++
+**AI slop ai slop ai slop!!! hecho por mera diversión nada más ;)**
 
 Reescritura de PiX Pang 2.0 en C++20 sobre SDL3, sin depender del intérprete de Fénix.
 Genera un único ejecutable estático (sin DLLs) que usa los mismos datos del juego
