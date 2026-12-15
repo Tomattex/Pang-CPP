@@ -36,6 +36,41 @@ fx::Task Muneco1::run() {
     int inercia = 0;
     int saltando = 0;
 
+    // (arreglo) ¿Toca algún bloque? / ¿Le cierra el paso hacia `lado` (1 derecha,
+    // -1 izquierda)? Frena un bloque que esté adelante y con el centro más arriba
+    // que el suyo: el primero que toca (la regla de la 2.0, con la que se suben las
+    // escaleras de bloques) o una pared que baja hasta sus pies, aunque el primero
+    // sea la plataforma donde está parado. Recorren todos los bloques que toca, así
+    // el próximo collision() empieza de nuevo.
+    const auto toca_bloque = [&] {
+        int hay = 0;
+        while (collision<Bloques>()) hay = 1;
+        return hay;
+    };
+    const auto pared = [&](int lado) {
+        int hay = 0, primero = 1;
+        while (int b = collision<Bloques>()) {
+            if (P(b).y < y && (P(b).x - x) * lado > 0 &&
+                (primero || P(b).y + P(b).alto / 2 >= y + alto / 2 - 20)) hay = 1;
+            primero = 0;
+        }
+        return hay;
+    };
+    // (arreglo) El bloque sobre el que se para: de los que toca con el centro más
+    // abajo que el suyo, el que tiene el borde de arriba más alto; si no hay, el
+    // primero (como la 2.0). Con el +1 de la 2.1 sigue tocando el escalón de abajo,
+    // que es el primero, y sin esto no subía al siguiente. Deja el recorrido en el
+    // primer bloque, como el collision() de la 2.0, para el que viene después.
+    const auto suelo = [&] {
+        int primero = 0, mejor = 0;
+        while (int b = collision<Bloques>()) {
+            if (!primero) primero = b;
+            if (P(b).y >= y && (!mejor || P(b).y - P(b).alto / 2 < P(mejor).y - P(mejor).alto / 2)) mejor = b;
+        }
+        collision<Bloques>();
+        return mejor ? mejor : primero;
+    };
+
     if (p1_vidas < 0) co_return;
     botones.p1[0] = 0; botones.p1[1] = 0; botones.p1[2] = 0; botones.p1[3] = 0; botones.p1[4] = 0;
     controller = spawn<Controlador_player1>();
@@ -62,7 +97,7 @@ fx::Task Muneco1::run() {
             co_await frame();
         }
         if (!collision<Escaleras>()) {
-            if ((toca = collision<Bloques>())) {
+            if ((toca = suelo())) {  // (arreglo) era collision(Type bloques)
                 if (P(toca).y < y) {
                     grav++;
                     cont_1 = grav;
@@ -71,7 +106,9 @@ fx::Task Muneco1::run() {
                         cont_1--;
                     }
                 } else {
-                    y = P(toca).y - (P(toca).alto / 2) - (alto / 2);
+                    // (arreglo, como la 2.1) +1: queda apoyado tocando el bloque. En la
+                    // 2.0 quedaba 1 px arriba, caía y volvía a subir: temblaba.
+                    y = P(toca).y - (P(toca).alto / 2) - (alto / 2) + 1;
                     if (saltando == 1) saltando = 0;
                     grav = 0;
                 }
@@ -106,9 +143,9 @@ fx::Task Muneco1::run() {
             saltando = 1;
             grav = -20;
         }
-        // (original) dos collision() seguidas: la segunda sigue el recorrido de
-        // la primera y devuelve la siguiente escalera que toca (o 0).
-        escaleras = collision<Escaleras>();
+        // (arreglo, como la 2.1) un solo collision(). La 2.0 hacía dos seguidas y la
+        // segunda devolvía la siguiente escalera que tocaba: hacían falta dos tramos,
+        // así que arriba de todo no se podía volver a bajar.
         if ((escaleras = collision<Escaleras>())) {
             if (P(escaleras).graph != 429) subiendo = 0;
             if (P(escaleras).graph == 429 && botones.p1[2] == 1 && botones.p1[0] == 0 && botones.p1[1] == 0) {
@@ -157,12 +194,13 @@ fx::Task Muneco1::run() {
                     inercia++;
                     if (inercia > 4 || inercia < -4) x += inercia / 5;
                 }
-                if ((toca = collision<Bloques>())) {
-                    if ((P(toca).x <= x && P(toca).y <= y) || P(toca).y >= y) x += 4;
-                } else {
-                    x += 4;
-                    subiendo = 0;
-                }
+                // (arreglo) la 2.0 miraba solo el primer bloque que tocaba, y antes de
+                // moverse: parado en una plataforma, una pared encima de ella no lo
+                // frenaba, y contra cualquier pared se metía 4 px. Ahora mira después
+                // del paso y también las paredes (ver pared()).
+                if (!toca_bloque()) subiendo = 0;
+                x += 4;
+                if (pared(1)) x -= 4;
             }
             if (anim < 11) {
                 anim++;
@@ -186,12 +224,10 @@ fx::Task Muneco1::run() {
                     inercia--;
                     if (inercia > 4 || inercia < -4) x += inercia / 5;
                 }
-                if ((toca = collision<Bloques>())) {
-                    if ((P(toca).x >= x && P(toca).y <= y) || P(toca).y >= y) x -= 4;
-                } else {
-                    x -= 4;
-                    subiendo = 0;
-                }
+                // (arreglo) como hacia la derecha.
+                if (!toca_bloque()) subiendo = 0;
+                x -= 4;
+                if (pared(-1)) x += 4;
             }
             if (anim < 11) {
                 anim++;
@@ -369,6 +405,31 @@ fx::Task Muneco2::run() {
     int snd_muere = 0;
     int inercia = 0;
 
+    // (arreglo) como en muneco1().
+    const auto toca_bloque = [&] {
+        int hay = 0;
+        while (collision<Bloques>()) hay = 1;
+        return hay;
+    };
+    const auto pared = [&](int lado) {
+        int hay = 0, primero = 1;
+        while (int b = collision<Bloques>()) {
+            if (P(b).y < y && (P(b).x - x) * lado > 0 &&
+                (primero || P(b).y + P(b).alto / 2 >= y + alto / 2 - 20)) hay = 1;
+            primero = 0;
+        }
+        return hay;
+    };
+    const auto suelo = [&] {
+        int primero = 0, mejor = 0;
+        while (int b = collision<Bloques>()) {
+            if (!primero) primero = b;
+            if (P(b).y >= y && (!mejor || P(b).y - P(b).alto / 2 < P(mejor).y - P(mejor).alto / 2)) mejor = b;
+        }
+        collision<Bloques>();
+        return mejor ? mejor : primero;
+    };
+
     if (p2_vidas < 0) co_return;
     botones.p2[0] = 0; botones.p2[1] = 0; botones.p2[2] = 0; botones.p2[3] = 0; botones.p2[4] = 0;
     controller = spawn<Controlador_player2>();
@@ -389,7 +450,7 @@ fx::Task Muneco2::run() {
             co_await frame();
         }
         if (!collision<Escaleras>()) {
-            if ((toca = collision<Bloques>())) {
+            if ((toca = suelo())) {  // (arreglo) era collision(Type bloques)
                 if (P(toca).y < y) {
                     grav++;
                     cont_1 = grav;
@@ -398,7 +459,7 @@ fx::Task Muneco2::run() {
                         cont_1--;
                     }
                 } else {
-                    y = P(toca).y - (P(toca).alto / 2) - (alto / 2);
+                    y = P(toca).y - (P(toca).alto / 2) - (alto / 2) + 1;  // (arreglo, como la 2.1)
                     if (saltando == 1) saltando = 0;
                     grav = 0;
                 }
@@ -433,9 +494,7 @@ fx::Task Muneco2::run() {
             saltando = 1;
             grav = -20;
         }
-        // (original) dos collision() seguidas: la segunda sigue el recorrido de
-        // la primera y devuelve la siguiente escalera que toca (o 0).
-        escaleras = collision<Escaleras>();
+        // (arreglo, como la 2.1) un solo collision(), como en muneco1().
         if ((escaleras = collision<Escaleras>())) {
             if (P(escaleras).graph != 429) subiendo = 0;
             if (P(escaleras).graph == 429 && botones.p2[2] == 1 && botones.p2[0] == 0 && botones.p2[1] == 0) {
@@ -484,12 +543,10 @@ fx::Task Muneco2::run() {
                     inercia++;
                     if (inercia > 4 || inercia < -4) x += inercia / 5;
                 }
-                if ((toca = collision<Bloques>())) {
-                    if ((P(toca).x <= x && P(toca).y <= y) || P(toca).y >= y) x += 4;
-                } else {
-                    x += 4;
-                    subiendo = 0;
-                }
+                // (arreglo) como en muneco1().
+                if (!toca_bloque()) subiendo = 0;
+                x += 4;
+                if (pared(1)) x -= 4;
             }
             if (anim < 11) {
                 anim++;
@@ -513,12 +570,10 @@ fx::Task Muneco2::run() {
                     inercia--;
                     if (inercia > 4 || inercia < -4) x += inercia / 5;
                 }
-                if ((toca = collision<Bloques>())) {
-                    if ((P(toca).x >= x && P(toca).y <= y) || P(toca).y >= y) x -= 4;
-                } else {
-                    x -= 4;
-                    subiendo = 0;
-                }
+                // (arreglo) como en muneco1().
+                if (!toca_bloque()) subiendo = 0;
+                x -= 4;
+                if (pared(-1)) x += 4;
             }
             if (anim < 11) {
                 anim++;

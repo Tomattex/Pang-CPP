@@ -4,7 +4,9 @@ El juego se traduce **literalmente**, proceso por proceso, sobre el runtime de `
 La meta es que se juegue *exactamente* igual que el original, así que se respetan también
 los bugs, las rarezas de tiempo (`Frame` de más o de menos) y el orden de las operaciones.
 No se refactoriza ni se "arregla" nada; si algo parece un bug del original, se traduce igual
-y se deja un comentario `// (original)` explicándolo.
+y se deja un comentario `// (original)` explicándolo. La única excepción, pedida a propósito,
+es el choque del jugador con bloques y escaleras en `muneco1`/`muneco2`, marcado
+`// (arreglo)` (ver "Diferencias con el original" en el README).
 
 ## Archivos
 

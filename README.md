@@ -355,6 +355,12 @@ original. Estas diferencias son deliberadas:
   que hacía el original cuando no encontraba el CD).
 - **Memoria**: cargar dos veces el mismo FPG o imagen reutiliza lo ya cargado. El original
   recargaba el fondo en cada nivel sin liberarlo nunca.
+- **Bloques y escaleras** (`muneco1`/`muneco2`): en la 2.0 el jugador no podía bajar una
+  escalera después de subirla del todo, temblaba 1 px parado sobre un bloque y atravesaba una
+  pared si estaba parado sobre una plataforma. El port usa los arreglos de la 2.1 (un solo
+  `collision()` de escaleras y +1 al apoyarse) y además frena contra las paredes que bajan
+  hasta sus pies. Las escaleras de bloques se suben igual que antes. En el launcher,
+  "2.0 (original)" conserva el comportamiento viejo.
 
 ## Licencias
 
