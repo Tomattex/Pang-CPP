@@ -51,6 +51,7 @@ struct Event {
 inline constexpr uint8_t kEventGames = 1, kEventSession = 2;  // engine/net.hpp
 inline constexpr uint8_t kEventReplays = 3;                   // engine/replay.hpp
 inline constexpr uint8_t kEventRanking = 4;                   // engine/ranking.hpp
+inline constexpr uint8_t kEventProfile = 5, kEventClaim = 6;  // engine/ranking.hpp
 
 // Starts a new journal (frame 0 comes next).
 void begin(Boot boot);

@@ -15,6 +15,14 @@ endif()
 file(GLOB_RECURSE GAME_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/*.cpp)
 add_executable(pixpang WIN32 ${GAME_SOURCES})
 target_link_libraries(pixpang PRIVATE fxrt)
+
+# The flags of the Online screen (tools/make_flags.py) go into the program as
+# bytes: banderas.inc includes banderas_png.inc.
+file(READ ${CMAKE_CURRENT_SOURCE_DIR}/banderas.png FLAGS_HEX HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," FLAGS_HEX "${FLAGS_HEX}")
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/banderas_png.inc CONTENT "${FLAGS_HEX}\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS banderas.png)
+target_include_directories(pixpang PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 set_source_files_properties(online.cpp PROPERTIES COMPILE_DEFINITIONS "PIXPANG_DEFAULT_SERVER=\"${PIXPANG_DEFAULT_SERVER}\"")
 if(MSVC)
     # Processes are big coroutines with many locals. The translated code keeps

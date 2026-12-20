@@ -18,6 +18,13 @@
 #define PIXPANG_BUILD_ID "dev"
 #endif
 
+#ifdef _WIN32
+// From winnls.h, without the rest of <windows.h> (its macros clash with names here).
+extern "C" __declspec(dllimport) long __stdcall GetUserGeoID(unsigned long geo_class);
+extern "C" __declspec(dllimport) int __stdcall GetGeoInfoW(long location, unsigned long geo_type, wchar_t* data, int count,
+                                                          unsigned short language);
+#endif
+
 namespace fx::net {
 
 namespace {
@@ -72,6 +79,7 @@ bool is_room_code(const std::string& s) {
 
 std::string (*g_words)(Text, const std::string&) = nullptr;
 Me g_me;
+std::string g_key, g_country;  // this machine's player, for the game server
 bool g_joined = false;  // this machine joined someone's game: its own language and window apply
 
 std::string text(Text id, const std::string& a = {}, const std::string& b = {}) {
@@ -156,7 +164,8 @@ void replay_session(const std::vector<uint8_t>& data) {
 }
 
 // Spectators (below): the host's broadcast of its session.
-void start_broadcast(const std::string& server, const std::string& nick, const std::string& nick2, const Listing& listing);
+void start_broadcast(const std::string& server, const std::string& nick, const std::string& nick2,
+                     const std::string& country2, const Listing& listing);
 void end_broadcast();
 
 void end_session(End why) {
@@ -268,7 +277,8 @@ struct Setup {
     sock::Link relay;
     std::string room;
     uint64_t next_server_ping = 0;
-    std::string peer_nick;  // the other player's
+    std::string peer_nick;     // the other player's
+    std::string peer_country;  // and their country
 
     // Guest (or spectator): where to.
     std::string address;  // what the screen calls it while connecting
@@ -324,7 +334,7 @@ void enter_handshake() {
     if (s->role == Setup::Role::Guest) {
         Writer w;
         w.num(kMagic).num(kProtocol).str(PIXPANG_BUILD_ID).num(data_hash()).num(static_cast<uint8_t>(g_me.control));
-        w.str(clean_nick(g_me.nick));
+        w.str(clean_nick(g_me.nick)).str(g_country);
         s->link.send(Hello, w.v);
     }
 }
@@ -366,7 +376,7 @@ void start_session() {
     g.names[0] = clean_nick(s->listing.nick);
     g.names[1] = s->peer_nick;
     journal_session();
-    start_broadcast(s->server, g.names[0], g.names[1], s->listing);
+    start_broadcast(s->server, g.names[0], g.names[1], s->peer_country, s->listing);
     s = std::make_unique<Setup>();
 }
 
@@ -399,7 +409,8 @@ void host_step() {
                 s->relay_state = Setup::Relay::Failed;
             } else if (st > 0) {
                 s->relay.send_line("PXSERVER 1 HOST\t" + clean_nick(s->listing.nick) + "\t" +
-                                   std::to_string(s->listing.mode) + "\t" + std::to_string(s->listing.level));
+                                   std::to_string(s->listing.mode) + "\t" + std::to_string(s->listing.level) + "\t" +
+                                   g_key + "\t" + g_country);
                 s->relay_state = Setup::Relay::Greeting;
                 s->next_server_ping = now_ms() + kServerPingMs;
             }
@@ -447,7 +458,8 @@ void host_step() {
             const uint64_t data = r.num<uint64_t>();
             s->guest_control = r.num<uint8_t>() == 2 ? 2 : 0;
             const std::string nick = r.str();
-            if (r.ok) s->peer_nick = clean_nick(nick);
+            const std::string country = r.str();
+            if (r.ok) s->peer_nick = clean_nick(nick), s->peer_country = country.substr(0, 2);
             const bool version_ok = r.ok && magic == kMagic && protocol == kProtocol && build == PIXPANG_BUILD_ID;
             if (!version_ok || data != data_hash()) {
                 s->link.send(Reject, {static_cast<uint8_t>(version_ok ? BadData : BadVersion)});
@@ -486,7 +498,8 @@ void guest_step() {
             s->link.send_line("PXSERVER 1 WATCH\t" + s->room_code + "\t" + clean_nick(g_me.nick));
             s->step = Setup::Step::RelayGreeting;
         } else if (!s->room_code.empty()) {
-            s->link.send_line("PXSERVER 1 JOIN\t" + s->room_code + "\t" + clean_nick(g_me.nick));
+            s->link.send_line("PXSERVER 1 JOIN\t" + s->room_code + "\t" + clean_nick(g_me.nick) + "\t" + g_key + "\t" +
+                              g_country);
             s->step = Setup::Step::RelayGreeting;
         } else {
             return enter_handshake();
@@ -590,6 +603,7 @@ std::vector<uint8_t> encode_games(ListStatus status, const std::vector<Game>& ga
         w.str(game.code).str(game.nick).num(static_cast<int32_t>(game.mode)).num(static_cast<int32_t>(game.level));
         w.num(static_cast<uint8_t>(game.playing)).str(game.nick2);
     }
+    for (const Game& game : games) w.str(game.country).str(game.country2);  // (after: older journals end before them)
     return w.v;
 }
 
@@ -607,6 +621,8 @@ void decode_games(const std::vector<uint8_t>& data) {
         game.nick2 = r.str();
         games.push_back(std::move(game));
     }
+    if (r.ok && r.pos < data.size())
+        for (Game& game : games) game.country = r.str(), game.country2 = r.str();
     if (!r.ok) return;
     g_list_status = status;
     g_games = std::move(games);
@@ -667,11 +683,13 @@ void list_step() {
                 if (tab == std::string::npos) break;
                 pos = tab + 1;
             }
+            const auto country = [&f](size_t i) { return i < f.size() ? f[i].substr(0, 2) : std::string(); };
             if (playing && f.size() >= 5 && q.games.size() < 200)
                 q.games.push_back({f[0], clean_nick(f[1]), std::atoi(f[3].c_str()), std::atoi(f[4].c_str()), true,
-                                   clean_nick(f[2])});
+                                   clean_nick(f[2]), country(5), country(6)});
             else if (!playing && f.size() >= 4 && q.games.size() < 200)
-                q.games.push_back({f[0], clean_nick(f[1]), std::atoi(f[2].c_str()), std::atoi(f[3].c_str()), false, {}});
+                q.games.push_back({f[0], clean_nick(f[1]), std::atoi(f[2].c_str()), std::atoi(f[3].c_str()), false, {},
+                                   country(4), {}});
         }
     }
     if (!alive) give_up();
@@ -708,12 +726,13 @@ sock::Link connect_server(const std::string& server) {
     return sock::Link(sock::connect_tcp(name, port));
 }
 
-void start_broadcast(const std::string& server, const std::string& nick, const std::string& nick2, const Listing& listing) {
+void start_broadcast(const std::string& server, const std::string& nick, const std::string& nick2,
+                     const std::string& country2, const Listing& listing) {
     if (trim(server).empty()) return;
     g_broadcast = std::make_unique<Broadcast>();
     g_broadcast->server = server;
     g_broadcast->live_line = "PXSERVER 1 LIVE\t" + nick + "\t" + nick2 + "\t" + std::to_string(listing.mode) + "\t" +
-                             std::to_string(listing.level);
+                             std::to_string(listing.level) + "\t" + g_key + "\t" + g_country + "\t" + country2;
     g_broadcast->control = connect_server(server);
 }
 
@@ -1055,6 +1074,40 @@ void end_replay() {
 }
 
 const char* build_id() { return PIXPANG_BUILD_ID; }
+
+void set_identity(const std::string& key, const std::string& country) {
+    g_key = clean_nick(key);
+    g_country = country.size() == 2 ? country : std::string();
+}
+const std::string& own_key() { return g_key; }
+const std::string& own_country() { return g_country; }
+
+std::string system_country() {
+    const auto two_letters = [](std::string c) {
+        if (c.size() != 2 || !std::isalpha(static_cast<unsigned char>(c[0])) || !std::isalpha(static_cast<unsigned char>(c[1])))
+            return std::string();
+        for (char& ch : c) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+        return c;
+    };
+#ifdef _WIN32
+    // The region in Windows' settings (the language may be another country's).
+    constexpr unsigned long kGeoClassNation = 16, kGeoIso2 = 4;
+    wchar_t iso[8] = {};
+    if (GetGeoInfoW(GetUserGeoID(kGeoClassNation), kGeoIso2, iso, 8, 0) > 0) {
+        std::string c;
+        for (const wchar_t* p = iso; *p && c.size() < 3; ++p) c.push_back(static_cast<char>(*p));
+        if (const std::string out = two_letters(c); !out.empty()) return out;
+    }
+#endif
+    // Elsewhere the locale's (LANG=es_AR.UTF-8).
+    int count = 0;
+    SDL_Locale** locales = SDL_GetPreferredLocales(&count);
+    std::string out;
+    for (int i = 0; locales && i < count && out.empty(); ++i)
+        if (locales[i]->country) out = two_letters(locales[i]->country);
+    SDL_free(locales);
+    return out;
+}
 
 bool spectate_more(journal::Snapshot& j, int& added) {
     added = 0;

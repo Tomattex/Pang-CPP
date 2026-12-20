@@ -106,6 +106,24 @@ struct Download : Request {
 };
 std::unique_ptr<Download> g_download;
 
+// A player's profile.
+struct ProfileRequest : Request {
+    Profile profile;
+    using Request::Request;
+};
+std::unique_ptr<ProfileRequest> g_profile_request;
+ProfileStatus g_profile_status = ProfileStatus::Idle;
+Profile g_profile;
+
+// Taking a nickname.
+struct ClaimRequest : Request {
+    std::string nick;
+    using Request::Request;
+};
+std::unique_ptr<ClaimRequest> g_claim_request;
+Claim g_claim = Claim::None;
+std::string g_claimed_nick;
+
 std::vector<uint8_t> encode(Status status, int mode, const std::vector<Entry>& entries) {
     Writer w;
     w.num(static_cast<uint8_t>(status)).num(static_cast<int32_t>(mode)).num(static_cast<uint32_t>(entries.size()));
@@ -113,6 +131,7 @@ std::vector<uint8_t> encode(Status status, int mode, const std::vector<Entry>& e
         w.str(e.id).str(e.nick).num(static_cast<int32_t>(e.points)).num(static_cast<int32_t>(e.level));
         w.num(static_cast<int32_t>(e.seconds)).num(static_cast<int32_t>(e.players)).num(e.date);
     }
+    for (const Entry& e : entries) w.str(e.country);  // (after: older journals end before them)
     return w.v;
 }
 
@@ -132,6 +151,8 @@ void decode(const std::vector<uint8_t>& data) {
         e.date = r.num<int64_t>();
         entries.push_back(std::move(e));
     }
+    if (r.ok && r.pos < data.size())
+        for (Entry& e : entries) e.country = r.str();
     if (!r.ok) return;
     g_status = status;
     g_mode = mode;
@@ -173,6 +194,7 @@ void list_step() {
             e.date = std::atoll(f[5].c_str());
             e.seconds = std::atoi(f[6].c_str());
             e.players = std::atoi(f[7].c_str());
+            if (f.size() >= 9) e.country = f[8].substr(0, 2);
             q.entries.push_back(std::move(e));
         }
     }
@@ -235,6 +257,116 @@ bool download_step(Download& q) {
     return ok;
 }
 
+std::vector<uint8_t> encode_profile(ProfileStatus status, const Profile& p) {
+    Writer w;
+    w.num(static_cast<uint8_t>(status)).str(p.asked).str(p.nick).str(p.country).num(p.first);
+    w.num(static_cast<int32_t>(p.games)).num(static_cast<int32_t>(p.online)).num(p.seconds);
+    w.num(static_cast<uint32_t>(p.best.size()));
+    for (const Best& b : p.best) {
+        w.num(static_cast<int32_t>(b.mode)).num(static_cast<int32_t>(b.points)).num(static_cast<int32_t>(b.level));
+        w.num(static_cast<int32_t>(b.place)).num(b.date).str(b.id);
+    }
+    return w.v;
+}
+
+void decode_profile(const std::vector<uint8_t>& data) {
+    Reader r{data};
+    const auto status = static_cast<ProfileStatus>(r.num<uint8_t>());
+    Profile p;
+    p.asked = r.str();
+    p.nick = r.str();
+    p.country = r.str();
+    p.first = r.num<int64_t>();
+    p.games = r.num<int32_t>();
+    p.online = r.num<int32_t>();
+    p.seconds = r.num<int64_t>();
+    for (uint32_t i = 0, n = r.num<uint32_t>(); i < n && r.ok && i < 8; ++i) {
+        Best b;
+        b.mode = r.num<int32_t>();
+        b.points = r.num<int32_t>();
+        b.level = r.num<int32_t>();
+        b.place = r.num<int32_t>();
+        b.date = r.num<int64_t>();
+        b.id = r.str();
+        p.best.push_back(std::move(b));
+    }
+    if (!r.ok) return;
+    g_profile_status = status;
+    g_profile = std::move(p);
+}
+
+void publish_profile(ProfileStatus status, Profile p) {
+    g_profile_status = status;
+    g_profile = std::move(p);
+    journal::add_event(journal::kEventProfile, encode_profile(g_profile_status, g_profile));
+}
+
+void profile_step() {
+    if (!g_profile_request) return;
+    ProfileRequest& q = *g_profile_request;
+    bool ready = false;
+    const bool ok = q.step(ready);
+    std::string line;
+    while (ready && q.link.next_line(line)) {
+        const std::vector<std::string> f = fields(line);
+        if (line == "END" || line.starts_with("ERROR")) {
+            Profile p = std::move(q.profile);
+            g_profile_request.reset();
+            return publish_profile(line == "END" ? ProfileStatus::Ready : ProfileStatus::Unknown, std::move(p));
+        }
+        if (f[0] == "PLAYER" && f.size() >= 8) {
+            q.profile.country = f[1].substr(0, 2);
+            q.profile.first = std::atoll(f[2].c_str());
+            q.profile.games = std::atoi(f[4].c_str());
+            q.profile.online = std::atoi(f[5].c_str());
+            q.profile.seconds = std::atoll(f[6].c_str());
+            q.profile.nick = f[7];
+        }
+        if (f[0] == "BEST" && f.size() >= 7 && q.profile.best.size() < 8) {
+            Best b;
+            b.mode = std::atoi(f[1].c_str());
+            b.points = std::atoi(f[2].c_str());
+            b.level = std::atoi(f[3].c_str());
+            b.date = std::atoll(f[4].c_str());
+            b.place = std::atoi(f[5].c_str());
+            b.id = f[6] == "-" ? std::string() : f[6];
+            q.profile.best.push_back(std::move(b));
+        }
+    }
+    if (!ok) {
+        Profile p;
+        p.asked = q.profile.asked;
+        g_profile_request.reset();
+        publish_profile(ProfileStatus::Failed, std::move(p));
+    }
+}
+
+void publish_claim(Claim claim, const std::string& nick) {
+    g_claim = claim;
+    g_claimed_nick = nick;
+    Writer w;
+    w.num(static_cast<uint8_t>(claim)).str(nick);
+    journal::add_event(journal::kEventClaim, w.v);
+}
+
+void claim_step() {
+    if (!g_claim_request) return;
+    ClaimRequest& q = *g_claim_request;
+    bool ready = false;
+    const bool ok = q.step(ready);
+    std::string line;
+    if (ready && q.link.next_line(line)) {
+        const std::string nick = q.nick;
+        g_claim_request.reset();
+        return publish_claim(line == "OK" ? Claim::Ok : line == "TAKEN" ? Claim::Taken : Claim::Failed, nick);
+    }
+    if (!ok) {
+        const std::string nick = q.nick;
+        g_claim_request.reset();
+        publish_claim(Claim::Failed, nick);
+    }
+}
+
 void draw() {
     if (g_download) overlay::lines({text(Text::Downloading)}, net::status_place());
 }
@@ -265,6 +397,25 @@ void watch(const std::string& server, const std::string& id, const std::string& 
     g_download->back_arg = back_arg;
 }
 
+void ask_profile(const std::string& server, const std::string& nick) {
+    if (busy() || (g_profile_request && g_profile_request->profile.asked == nick)) return;
+    g_profile_request = std::make_unique<ProfileRequest>(server, "PXSERVER 1 PROFILE\t" + nick, kListMs);
+    g_profile_request->profile.asked = nick;  // a profile still on its way for someone else is not wanted now
+}
+
+ProfileStatus profile_status() { return g_profile_status; }
+const Profile& profile() { return g_profile; }
+
+void claim(const std::string& server, const std::string& nick) {
+    if (busy() || net::own_key().empty()) return;
+    g_claim_request = std::make_unique<ClaimRequest>(
+        server, "PXSERVER 1 NICK\t" + nick + "\t" + net::own_key() + "\t" + net::own_country(), kListMs);
+    g_claim_request->nick = nick;
+}
+
+Claim claimed() { return g_claim; }
+const std::string& claimed_nick() { return g_claimed_nick; }
+
 void set_words(std::string (*words)(Text)) {
     g_words = words;
     static bool added = false;
@@ -272,10 +423,13 @@ void set_words(std::string (*words)(Text)) {
     added = true;
 }
 
-void submit(const std::string& server, std::vector<uint8_t> replay, int player, int mode, int points) {
+void submit(const std::string& server, std::vector<uint8_t> replay, int player, int mode, int points,
+            const std::string& nick, int level, int seconds) {
     if (replay.empty() || replay.size() > kMaxReplay || points <= 0) return;
     const std::string line = "PXSERVER 1 SCORE\t" + std::to_string(player) + "\t" + std::to_string(mode) + "\t" +
-                             std::to_string(points) + "\t" + std::to_string(replay.size());
+                             std::to_string(points) + "\t" + std::to_string(replay.size()) + "\t" + nick + "\t" +
+                             net::own_key() + "\t" + net::own_country() + "\t" + std::to_string(level) + "\t" +
+                             std::to_string(seconds);
     auto q = std::make_unique<Submit>(server, line, kSubmitMs);
     q->replay = std::move(replay);
     if (q->link.handle() != sock::kInvalid) g_submits.push_back(std::move(q));
@@ -286,11 +440,22 @@ void poll() {
     // list is the game's, and stays as it is while the run is someone's past.
     std::erase_if(g_submits, [](const std::unique_ptr<Submit>& q) { return !submit_step(*q); });
     if (g_download && !download_step(*g_download)) g_download.reset();
-    if (!busy()) list_step();
+    if (!busy()) {
+        list_step();
+        profile_step();
+        claim_step();
+    }
 }
 
 void apply_event(const journal::Event& e) {
     if (e.kind == journal::kEventRanking) decode(e.data);
+    if (e.kind == journal::kEventProfile) decode_profile(e.data);
+    if (e.kind == journal::kEventClaim) {
+        Reader r{e.data};
+        const auto claim = static_cast<Claim>(r.num<uint8_t>());
+        const std::string nick = r.str();
+        if (r.ok) g_claim = claim, g_claimed_nick = nick;
+    }
 }
 
 void new_run() {
@@ -299,6 +464,12 @@ void new_run() {
     g_status = Status::Idle;
     g_mode = 0;
     g_entries.clear();
+    g_profile_request.reset();
+    g_profile_status = ProfileStatus::Idle;
+    g_profile = Profile{};
+    g_claim_request.reset();
+    g_claim = Claim::None;
+    g_claimed_nick.clear();
 }
 
 }  // namespace fx::ranking

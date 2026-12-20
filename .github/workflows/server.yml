@@ -11,6 +11,7 @@ on:
       - 'src/tools/server.cpp'
       - 'src/engine/socket.*'
       - 'src/engine/bytes.hpp'
+      - 'src/engine/sha256.hpp'
       - 'src/engine/input.hpp'
       - 'tools/server_stress.py'
       - 'CMakeLists.txt'

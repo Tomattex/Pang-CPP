@@ -129,6 +129,16 @@ void corner(const std::string& text, uint32_t color) {
 
 void corner_left(const std::string& text, uint32_t color) { outlined(text, 6, 5, color); }
 
+void image(Map& map, int x, int y, int scale) {
+    SDL_Renderer* r = render::renderer();
+    SDL_Texture* tex = map.texture(r);
+    if (!tex) return;
+    SDL_SetRenderClipRect(r, nullptr);
+    SDL_SetTextureScaleMode(tex, SDL_SCALEMODE_NEAREST);
+    const SDL_FRect dst{float(x), float(y), float(map.width() * scale), float(map.height() * scale)};
+    SDL_RenderTexture(r, tex, nullptr, &dst);
+}
+
 void page(const std::vector<std::string>& text) {
     load();
     SDL_Renderer* r = render::renderer();

@@ -338,6 +338,18 @@ int Graphics::load_image(std::string_view fenix_path) {
 
 int Graphics::new_map(int width, int height) { return add_map(std::make_unique<Map>(width, height)); }
 
+std::unique_ptr<Map> image_from_memory(const uint8_t* data, size_t size) {
+    int w = 0, h = 0, comp = 0;
+    stbi_uc* px = stbi_load_from_memory(data, static_cast<int>(size), &w, &h, &comp, 4);
+    if (!px) return nullptr;
+    auto m = std::make_unique<Map>(w, h);
+    for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
+        m->pixels()[i] = image_to_fenix_pixel(px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3]);
+    stbi_image_free(px);
+    m->mark_dirty();
+    return m;
+}
+
 // A loose MAP file (gr_read_map()): magic, size, code and name, the palette at
 // 8 bits, then the control points and the pixels.
 int Graphics::load_map(std::string_view fenix_path) {

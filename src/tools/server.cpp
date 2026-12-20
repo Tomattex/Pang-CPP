@@ -8,29 +8,40 @@
 // here that lists it, and for every spectator it opens another one, a feed,
 // which the server pairs with the spectator like two players.
 //
-// It also keeps the online ranking: the best scores of each mode, each with
-// the replay of its game (engine/replay.hpp), in a folder of its own.
+// It also keeps the online ranking: the best score of each player in each
+// mode, each with the replay of its game (engine/replay.hpp), and the
+// players' profiles, in a folder of its own.
 //
 //   pixpang-server [port] [ranking folder]     (default 7778, ./ranking)
 //
 // Protocol: one text line from the client ('\t' between fields), then:
-//   PXSERVER 1 HOST <nick> <mode> <level>   ROOM <code>, then PEER <guest's nick> when someone joins;
+//   PXSERVER 1 HOST <nick> <mode> <level> <key> <country>
+//                                           ROOM <code>, then PEER <guest's nick> when someone joins;
 //                                           the host sends PING lines while it waits
-//   PXSERVER 1 LIST                         GAME <code> <nick> <mode> <level> per open room,
-//                                           PLAYING <code> <nick> <nick 2> <mode> <level> per game
-//                                           that can be watched, END
-//   PXSERVER 1 JOIN <code> <nick>           PEER <host's nick>  (or ERROR room)
-//   PXSERVER 1 LIVE <nick> <nick 2> <mode> <level>
+//   PXSERVER 1 LIST                         GAME <code> <nick> <mode> <level> <country> per open room,
+//                                           PLAYING <code> <nick> <nick 2> <mode> <level> <country>
+//                                           <country 2> per game that can be watched, END
+//   PXSERVER 1 JOIN <code> <nick> <key> <country>
+//                                           PEER <host's nick>  (or ERROR room)
+//   PXSERVER 1 LIVE <nick> <nick 2> <mode> <level> <key> <country> <country 2>
 //                                           (a session's host) ROOM <code>, then VIEWER <id> <nick>
 //                                           for every spectator; PING lines keep it listed
 //   PXSERVER 1 WATCH <code> <nick>          PEER <host's nick> once the host's feed arrives (or ERROR room)
 //   PXSERVER 1 FEED <id>                    (the host, for spectator <id>) PEER <spectator's nick>
-//   PXSERVER 1 SCORE <player> <mode> <points> <bytes>
+//   PXSERVER 1 SCORE <player> <mode> <points> <bytes> <nick> <key> <country> <level> <seconds>
 //                                           SEND if it makes the ranking (else NO); then the client
 //                                           sends the replay's bytes and gets RANK <place> (or NO)
 //   PXSERVER 1 RANKING <mode>               SCORE <id> <nick> <points> <level> <date> <seconds> <players>
-//                                           per score, best first, END
+//                                           <country> per score, best first, END
 //   PXSERVER 1 REPLAY <id>                  DATA <bytes> and the replay's bytes (or ERROR replay)
+//   PXSERVER 1 NICK <nick> <key> <country>  OK, or TAKEN when the nickname is another player's
+//   PXSERVER 1 PROFILE <nick>               PLAYER <country> <first seen> <last seen> <games> <online games>
+//                                           <seconds> <nick>, BEST <mode> <points> <level> <date> <place>
+//                                           <score id> per mode played (place 0 and id "-": not in the
+//                                           ranking), END  (or ERROR player)
+// <key> is a player's secret (the game keeps it in online.cfg): the first key
+// to use a nickname keeps it. <country> is two letters (ISO 3166), or empty.
+// Older games leave out the fields from <key> (or <nick>, in SCORE) on.
 // After PEER the connection carries the game's own messages, untouched (a
 // feed's go to its spectator).
 //
@@ -54,6 +65,7 @@
 #include <vector>
 
 #include "engine/bytes.hpp"
+#include "engine/sha256.hpp"
 #include "engine/socket.hpp"
 
 #if defined(_WIN32) && defined(_DEBUG)
@@ -88,6 +100,7 @@ constexpr size_t kMaxTransfers = 32 << 20;   // replays on their way, in and out
 constexpr auto kTransferTimeout = seconds(60);
 constexpr int kTop = 10;                     // scores kept per mode
 constexpr int kRankedModes[] = {1, 2, 3};    // locura, aventura, safari (custom levels differ per player)
+constexpr size_t kMaxPlayers = 100000;
 
 struct Client {
     sock::Link link;
@@ -97,6 +110,8 @@ struct Client {
     enum class State { Greeting, Hosting, Paired, Uploading, Live, Watching, Closing } state = State::Greeting;
     std::string room;  // hosting or live: its code; watching: the viewer id
     std::string nick, nick2;
+    std::string owner;              // the player it is (their key's hash), if it said
+    std::string country, country2;  // hosting or live: the players'
     int mode = 0, level = 0;
     std::string watches;  // a spectator (waiting or paired with its feed): the game's code
     Client* peer = nullptr;
@@ -156,29 +171,173 @@ std::string clean_nick(const std::string& raw) {
 
 int small_number(const std::string& s) { return std::clamp(std::atoi(s.c_str()), 0, 999); }
 
-// --- Ranking ---------------------------------------------------------------------------------
-// The folder holds index.tsv (a line per score, best first within each mode)
-// and <id>.pxr, each score's replay as the game wrote it.
+// --- Players ---------------------------------------------------------------------------------
+// Whoever sends a key (a random secret the game keeps in its online.cfg) is a
+// player: the first key to use a nickname keeps it, and its games, best
+// scores and country make its profile. players.tsv, in the ranking folder,
+// holds a line per player with the key's hash, never the key.
 
-struct Score {
-    std::string id, nick, build;
-    int mode = 0, points = 0, level = 0, seconds = 0, players = 1;
+struct Best {
+    int points = 0, level = 0;
     int64_t date = 0;
 };
-std::vector<Score> g_scores;  // the best kTop of each mode, best first
+struct Player {
+    std::string hash, nick, country;
+    int64_t first = 0, last = 0, seconds = 0;  // seconds played in the games it finished
+    int games = 0, online = 0;                  // games finished; online sessions
+    Best best[4];                               // by mode (kRankedModes)
+};
+std::map<std::string, Player> g_players;          // by key hash
+std::map<std::string, std::string> g_nick_owners;  // folded nickname -> key hash
 fs::path g_ranking_dir;
 bool g_ranking_ok = false;
 
 bool ranked_mode(int mode) { return std::find(std::begin(kRankedModes), std::end(kRankedModes), mode) != std::end(kRankedModes); }
 
+// Nicknames are one player's whatever their case.
+std::string fold(const std::string& nick) {
+    std::string out = nick;
+    for (char& ch : out) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return out;
+}
+
+bool valid_key(const std::string& key) {
+    return key.size() >= 16 && key.size() <= 64 &&
+           std::all_of(key.begin(), key.end(), [](unsigned char ch) { return std::isalnum(ch) != 0; });
+}
+
+// Two letters, upper case; "" for anything else.
+std::string valid_country(const std::string& raw) {
+    if (raw.size() != 2 || !std::isalpha(static_cast<unsigned char>(raw[0])) || !std::isalpha(static_cast<unsigned char>(raw[1])))
+        return {};
+    return {static_cast<char>(std::toupper(static_cast<unsigned char>(raw[0]))),
+            static_cast<char>(std::toupper(static_cast<unsigned char>(raw[1])))};
+}
+
+// Writes `lines` to `name` in the ranking folder whole, or leaves it as it was.
+bool save_table(const char* name, const std::string& lines) {
+    const fs::path tmp = g_ranking_dir / (std::string(name) + ".tmp");
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << lines;
+        if (!out) return false;
+    }
+    std::error_code ec;
+    fs::rename(tmp, g_ranking_dir / name, ec);
+    return !ec;
+}
+
+void save_players() {
+    std::string lines;
+    for (const auto& [hash, p] : g_players) {
+        lines += hash + '\t' + std::to_string(p.first) + '\t' + std::to_string(p.last) + '\t' + std::to_string(p.seconds) +
+                 '\t' + std::to_string(p.games) + '\t' + std::to_string(p.online) + '\t' + p.country;
+        for (int mode : kRankedModes)
+            lines += '\t' + std::to_string(p.best[mode].points) + '\t' + std::to_string(p.best[mode].level) + '\t' +
+                     std::to_string(p.best[mode].date);
+        lines += '\t' + p.nick + '\n';
+    }
+    save_table("players.tsv", lines);
+}
+
+void load_players() {
+    std::ifstream in(g_ranking_dir / "players.tsv", std::ios::binary);
+    std::string line;
+    while (std::getline(in, line)) {
+        const std::vector<std::string> f = fields(line);
+        if (f.size() < 17 || f[0].size() != 64) continue;
+        Player p;
+        p.hash = f[0];
+        p.first = std::atoll(f[1].c_str());
+        p.last = std::atoll(f[2].c_str());
+        p.seconds = std::atoll(f[3].c_str());
+        p.games = std::atoi(f[4].c_str());
+        p.online = std::atoi(f[5].c_str());
+        p.country = valid_country(f[6]);
+        for (size_t i = 0; i < std::size(kRankedModes); ++i) {
+            Best& b = p.best[kRankedModes[i]];
+            b.points = std::atoi(f[7 + 3 * i].c_str());
+            b.level = std::atoi(f[8 + 3 * i].c_str());
+            b.date = std::atoll(f[9 + 3 * i].c_str());
+        }
+        p.nick = f[16];
+        if (g_nick_owners.contains(fold(p.nick))) continue;
+        g_nick_owners[fold(p.nick)] = p.hash;
+        g_players[p.hash] = std::move(p);
+    }
+}
+
+void adopt_scores(Player& p);
+
+// The player with `key`, now called `nick` (and from `country`, when it says),
+// made one if new; null when the nickname is another player's (or there is no
+// key). The caller saves the players.
+Player* claim(const std::string& key, const std::string& nick, const std::string& country) {
+    if (!g_ranking_ok || !valid_key(key)) return nullptr;
+    const std::string hash = sha256_hex(key), folded = fold(nick);
+    if (const auto owner = g_nick_owners.find(folded); owner != g_nick_owners.end() && owner->second != hash) return nullptr;
+    if (!g_players.contains(hash) && g_players.size() >= kMaxPlayers) return nullptr;
+    const int64_t now = static_cast<int64_t>(std::time(nullptr));
+    Player& p = g_players[hash];
+    if (p.hash.empty()) p.hash = hash, p.first = now;
+    if (p.nick != nick) {
+        if (!p.nick.empty()) g_nick_owners.erase(fold(p.nick));
+        p.nick = nick;
+        g_nick_owners[folded] = hash;
+        adopt_scores(p);
+    }
+    if (const std::string c = valid_country(country); !c.empty()) p.country = c;
+    p.last = now;
+    return &p;
+}
+
+const Player* player_of(const std::string& hash) {
+    const auto it = g_players.find(hash);
+    return it == g_players.end() ? nullptr : &it->second;
+}
+
+// --- Ranking ---------------------------------------------------------------------------------
+// The folder holds index.tsv (a line per score, best first within each mode)
+// and <id>.pxr, each score's replay as the game wrote it. Each player is in
+// each mode once, with their best; scores from before keys (or from older
+// games) belong to their nickname instead.
+
+struct Score {
+    std::string id, nick, build;
+    std::string owner;  // the player's key hash; "" for a nickname's score
+    int mode = 0, points = 0, level = 0, seconds = 0, players = 1;
+    int64_t date = 0;
+};
+std::vector<Score> g_scores;  // the best kTop of each mode, best first
+
 fs::path replay_path(const std::string& id) { return g_ranking_dir / (id + ".pxr"); }
 
-// Where `points` would land in `mode` (0 = first); kTop if it does not make it.
-// A tie goes after the scores already there.
-int place_for(int mode, int points) {
+// Whose a score is: a player's, or else a nickname's.
+std::string group_of(const std::string& owner, const std::string& nick) { return owner.empty() ? "nick:" + fold(nick) : owner; }
+std::string group_of(const Score& sc) { return group_of(sc.owner, sc.nick); }
+
+// What a score shows: its player's nickname and country as they are now.
+std::string shown_nick(const Score& sc) {
+    const Player* p = player_of(sc.owner);
+    return p ? p->nick : sc.nick;
+}
+std::string shown_country(const Score& sc) {
+    const Player* p = player_of(sc.owner);
+    return p ? p->country : std::string();
+}
+
+const Score* score_of(int mode, const std::string& group) {
+    for (const Score& sc : g_scores)
+        if (sc.mode == mode && group_of(sc) == group) return &sc;
+    return nullptr;
+}
+
+// Where `points` would land in `mode` (0 = first) among everybody else's
+// scores; kTop if it does not make it. A tie goes after the scores already there.
+int place_for(int mode, int points, const std::string& group) {
     int place = 0;
     for (const Score& sc : g_scores)
-        if (sc.mode == mode && sc.points >= points) ++place;
+        if (sc.mode == mode && sc.points >= points && group_of(sc) != group) ++place;
     return std::min(place, kTop);
 }
 
@@ -190,17 +349,47 @@ std::string clean_field(const std::string& raw) {
 }
 
 bool save_index() {
-    const fs::path tmp = g_ranking_dir / "index.tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        for (const Score& sc : g_scores)
-            out << sc.id << '\t' << sc.mode << '\t' << sc.points << '\t' << sc.level << '\t' << sc.seconds << '\t'
-                << sc.players << '\t' << sc.date << '\t' << sc.build << '\t' << sc.nick << '\n';
-        if (!out) return false;
-    }
+    std::string lines;
+    for (const Score& sc : g_scores)
+        lines += sc.id + '\t' + std::to_string(sc.mode) + '\t' + std::to_string(sc.points) + '\t' + std::to_string(sc.level) +
+                 '\t' + std::to_string(sc.seconds) + '\t' + std::to_string(sc.players) + '\t' + std::to_string(sc.date) +
+                 '\t' + sc.build + '\t' + sc.nick + '\t' + sc.owner + '\n';
+    return save_table("index.tsv", lines);
+}
+
+// Best first in each mode, each player (or nickname) once, kTop a mode: the
+// rest goes, with its replay. True if anything went.
+bool tidy_scores() {
+    std::stable_sort(g_scores.begin(), g_scores.end(),
+                     [](const Score& a, const Score& b) { return a.mode != b.mode ? a.mode < b.mode : a.points > b.points; });
+    std::map<int, int> kept;
+    std::map<std::pair<int, std::string>, bool> seen;
+    const size_t before = g_scores.size();
     std::error_code ec;
-    fs::rename(tmp, g_ranking_dir / "index.tsv", ec);
-    return !ec;
+    std::erase_if(g_scores, [&](const Score& sc) {
+        bool& was_seen = seen[{sc.mode, group_of(sc)}];
+        const bool drop = was_seen || kept[sc.mode] >= kTop;
+        was_seen = true;
+        if (drop) fs::remove(replay_path(sc.id), ec);
+        else ++kept[sc.mode];
+        return drop;
+    });
+    return g_scores.size() != before;
+}
+
+// A nickname's scores become its player's when the player takes the nickname.
+void adopt_scores(Player& p) {
+    bool adopted = false;
+    for (Score& sc : g_scores) {
+        if (!sc.owner.empty() || fold(sc.nick) != fold(p.nick)) continue;
+        sc.owner = p.hash;
+        adopted = true;
+        Best& b = p.best[sc.mode];
+        if (sc.points > b.points) b = {sc.points, sc.level, sc.date};
+    }
+    if (!adopted) return;
+    tidy_scores();
+    save_index();
 }
 
 void load_ranking(const fs::path& dir) {
@@ -209,9 +398,9 @@ void load_ranking(const fs::path& dir) {
     fs::create_directories(dir, ec);
     g_ranking_ok = fs::is_directory(dir, ec);
     if (!g_ranking_ok) return;
+    load_players();
     std::ifstream in(dir / "index.tsv", std::ios::binary);
-    std::string line;
-    while (std::getline(in, line)) {
+    for (std::string line; std::getline(in, line);) {
         const std::vector<std::string> f = fields(line);
         if (f.size() < 9) continue;
         Score sc;
@@ -224,11 +413,12 @@ void load_ranking(const fs::path& dir) {
         sc.date = std::atoll(f[6].c_str());
         sc.build = f[7];
         sc.nick = f[8];
-        if (ranked_mode(sc.mode) && fs::is_regular_file(replay_path(sc.id), ec) && place_for(sc.mode, sc.points) < kTop)
-            g_scores.push_back(std::move(sc));
+        if (f.size() > 9 && player_of(f[9])) sc.owner = f[9];
+        if (ranked_mode(sc.mode) && fs::is_regular_file(replay_path(sc.id), ec)) g_scores.push_back(std::move(sc));
     }
-    std::stable_sort(g_scores.begin(), g_scores.end(),
-                     [](const Score& a, const Score& b) { return a.mode != b.mode ? a.mode < b.mode : a.points > b.points; });
+    in.close();  // (Windows does not replace a file that is open)
+    // Scores from before each player was in the ranking once.
+    if (tidy_scores()) save_index();
 }
 
 std::string new_score_id() {
@@ -254,11 +444,16 @@ void finish_upload(Client& c) {
     c.hangs_up = true;
     c.since = Clock::now();
     if (!header_ok || !r.ok || mode != c.mode || points[c.player] != c.points) return c.link.send_line("ERROR replay");
-    const int place = place_for(mode, c.points);
-    if (place >= kTop) return c.link.send_line("NO");
+    const std::string nick = clean_nick(names[c.player]);
+    // Without a player (an older game), never under a player's nickname.
+    if (c.owner.empty() && g_nick_owners.contains(fold(nick))) return c.link.send_line("NO");
+    const std::string group = group_of(c.owner, nick);
+    if (const Score* old = score_of(mode, group); old && old->points >= c.points) return c.link.send_line("NO");
+    if (place_for(mode, c.points, group) >= kTop) return c.link.send_line("NO");
     Score sc;
     sc.id = new_score_id();
-    sc.nick = clean_nick(names[c.player]);
+    sc.nick = nick;
+    sc.owner = c.owner;
     sc.build = clean_field(build);
     sc.mode = mode;
     sc.points = c.points;
@@ -271,24 +466,18 @@ void finish_upload(Client& c) {
         out.write(reinterpret_cast<const char*>(c.upload.data()), static_cast<std::streamsize>(c.upload.size()));
         if (!out) return c.link.send_line("ERROR disk");
     }
-    // In at its place; the one pushed out of the top goes, with its replay.
-    auto at = g_scores.begin();
-    int seen = 0;
-    while (at != g_scores.end() && (at->mode < mode || (at->mode == mode && seen++ < place))) ++at;
-    g_scores.insert(at, sc);
-    int kept = 0;
-    std::error_code ec;
-    for (auto it = g_scores.begin(); it != g_scores.end();) {
-        if (it->mode == mode && ++kept > kTop) {
-            fs::remove(replay_path(it->id), ec);
-            it = g_scores.erase(it);
-        } else {
-            ++it;
-        }
-    }
+    // In at its place (after any tie); the player's older score goes, and so
+    // does the one pushed out of the top, with their replays.
+    g_scores.push_back(sc);
+    tidy_scores();
     save_index();
-    c.link.send_line("RANK " + std::to_string(place + 1));
-    note("%s entra al ranking del modo %d en el puesto %d (%d puntos)", c.address.c_str(), mode, place + 1, c.points);
+    int place = 1;
+    for (const Score& other : g_scores) {
+        if (other.id == sc.id) break;
+        place += other.mode == mode;
+    }
+    c.link.send_line("RANK " + std::to_string(place));
+    note("%s entra al ranking del modo %d en el puesto %d (%d puntos)", c.address.c_str(), mode, place, c.points);
 }
 
 // Replays on their way right now, in and out.
@@ -327,12 +516,12 @@ void greet(Client& c, const std::string& line) {
         for (const std::string& code : g_room_order) {
             const Client& host = *g_rooms.at(code);
             c.link.send_line("GAME\t" + code + "\t" + host.nick + "\t" + std::to_string(host.mode) + "\t" +
-                             std::to_string(host.level));
+                             std::to_string(host.level) + "\t" + host.country);
         }
         for (const std::string& code : g_live_order) {
             const Client& host = *g_lives.at(code);
             c.link.send_line("PLAYING\t" + code + "\t" + host.nick + "\t" + host.nick2 + "\t" + std::to_string(host.mode) +
-                             "\t" + std::to_string(host.level));
+                             "\t" + std::to_string(host.level) + "\t" + host.country + "\t" + host.country2);
         }
         c.link.send_line("END");
         c.hangs_up = true;
@@ -341,6 +530,10 @@ void greet(Client& c, const std::string& line) {
         c.nick = clean_nick(f[1]);
         c.mode = small_number(f[2]);
         c.level = small_number(f[3]);
+        if (f.size() >= 6) {
+            c.country = valid_country(f[5]);
+            if (Player* p = claim(f[4], c.nick, c.country)) c.owner = p->hash, save_players();
+        }
         c.room = new_code();
         c.state = Client::State::Hosting;
         g_rooms[c.room] = &c;
@@ -357,6 +550,14 @@ void greet(Client& c, const std::string& line) {
         g_rooms.erase(it);
         std::erase(g_room_order, code);
         c.nick = clean_nick(f[2]);
+        if (f.size() >= 5) {
+            c.country = valid_country(f[4]);
+            if (Player* p = claim(f[3], c.nick, c.country)) c.owner = p->hash;
+        }
+        // An online game for each of the two players.
+        for (const std::string& owner : {host.owner, c.owner})
+            if (const auto p = g_players.find(owner); p != g_players.end()) ++p->second.online;
+        if (!host.owner.empty() || !c.owner.empty()) save_players();
         host.peer = &c, c.peer = &host;
         host.state = c.state = Client::State::Paired;
         host.heard = c.heard = Clock::now();
@@ -369,6 +570,7 @@ void greet(Client& c, const std::string& line) {
         c.nick2 = clean_nick(f[2]);
         c.mode = small_number(f[3]);
         c.level = small_number(f[4]);
+        if (f.size() >= 8) c.country = valid_country(f[6]), c.country2 = valid_country(f[7]);
         c.room = new_code();
         c.state = Client::State::Live;
         g_lives[c.room] = &c;
@@ -411,7 +613,28 @@ void greet(Client& c, const std::string& line) {
         if ((player != 0 && player != 1) || !ranked_mode(mode) || points <= 0 || size <= 0 ||
             size > static_cast<long long>(kMaxReplay))
             return refuse(c, "score");
-        if (place_for(mode, points) >= kTop) {
+        // A player's game counts in their profile, whether it makes the ranking or not.
+        std::string group;
+        if (f.size() >= 10) {
+            const std::string nick = clean_nick(f[5]);
+            Player* p = claim(f[6], nick, f[7]);
+            if (!p && valid_key(f[6])) {  // the nickname is someone else's
+                c.link.send_line("NO");
+                c.hangs_up = true;
+                return;
+            }
+            if (p) {
+                ++p->games;
+                p->seconds += std::clamp(std::atoll(f[9].c_str()), 0LL, 86400LL);
+                Best& b = p->best[mode];
+                if (points > b.points) b = {points, small_number(f[8]), static_cast<int64_t>(std::time(nullptr))};
+                save_players();
+                c.owner = p->hash;
+                group = group_of(c.owner, nick);
+            }
+        }
+        const Score* old = group.empty() ? nullptr : score_of(mode, group);
+        if ((old && old->points >= points) || place_for(mode, points, group) >= kTop) {
             c.link.send_line("NO");
             c.hangs_up = true;
             return;
@@ -427,9 +650,56 @@ void greet(Client& c, const std::string& line) {
         const int mode = std::atoi(f[1].c_str());
         for (const Score& sc : g_scores)
             if (sc.mode == mode)
-                c.link.send_line("SCORE\t" + sc.id + "\t" + sc.nick + "\t" + std::to_string(sc.points) + "\t" +
+                c.link.send_line("SCORE\t" + sc.id + "\t" + shown_nick(sc) + "\t" + std::to_string(sc.points) + "\t" +
                                  std::to_string(sc.level) + "\t" + std::to_string(sc.date) + "\t" +
-                                 std::to_string(sc.seconds) + "\t" + std::to_string(sc.players));
+                                 std::to_string(sc.seconds) + "\t" + std::to_string(sc.players) + "\t" + shown_country(sc));
+        c.link.send_line("END");
+        c.hangs_up = true;
+    } else if (command == "PXSERVER 1 NICK" && f.size() >= 4) {
+        if (!g_ranking_ok) return refuse(c, "ranking");
+        if (!valid_key(f[2])) return refuse(c, "key");
+        Player* p = claim(f[2], clean_nick(f[1]), f[3]);
+        if (p) save_players();
+        c.link.send_line(p ? "OK" : "TAKEN");
+        c.hangs_up = true;
+    } else if (command == "PXSERVER 1 PROFILE" && f.size() >= 2) {
+        const std::string folded = fold(clean_nick(f[1]));
+        const auto owner = g_nick_owners.find(folded);
+        const Player* p = owner == g_nick_owners.end() ? nullptr : player_of(owner->second);
+        const auto place_of = [](const Score* sc) {
+            int place = 1;
+            for (const Score& other : g_scores) {
+                if (&other == sc) break;
+                place += other.mode == sc->mode;
+            }
+            return place;
+        };
+        if (p) {
+            c.link.send_line("PLAYER\t" + p->country + "\t" + std::to_string(p->first) + "\t" + std::to_string(p->last) +
+                             "\t" + std::to_string(p->games) + "\t" + std::to_string(p->online) + "\t" +
+                             std::to_string(p->seconds) + "\t" + p->nick);
+            for (int mode : kRankedModes) {
+                const Best& b = p->best[mode];
+                if (b.points <= 0) continue;
+                const Score* sc = score_of(mode, p->hash);
+                const bool ranked = sc && sc->points == b.points;  // the best is the score in the ranking
+                c.link.send_line("BEST\t" + std::to_string(mode) + "\t" + std::to_string(b.points) + "\t" +
+                                 std::to_string(b.level) + "\t" + std::to_string(b.date) + "\t" +
+                                 std::to_string(ranked ? place_of(sc) : 0) + "\t" + (ranked ? sc->id : "-"));
+            }
+        } else {
+            // A nickname nobody took (scores from older games): what the ranking has of it.
+            std::string nick;
+            for (const Score& sc : g_scores)
+                if (sc.owner.empty() && fold(sc.nick) == folded) nick = sc.nick;
+            if (nick.empty()) return refuse(c, "player");
+            c.link.send_line("PLAYER\t\t0\t0\t0\t0\t0\t" + nick);
+            for (int mode : kRankedModes)
+                if (const Score* sc = score_of(mode, "nick:" + folded))
+                    c.link.send_line("BEST\t" + std::to_string(mode) + "\t" + std::to_string(sc->points) + "\t" +
+                                     std::to_string(sc->level) + "\t" + std::to_string(sc->date) + "\t" +
+                                     std::to_string(place_of(sc)) + "\t" + sc->id);
+        }
         c.link.send_line("END");
         c.hangs_up = true;
     } else if (command == "PXSERVER 1 REPLAY" && f.size() >= 2) {
@@ -585,7 +855,8 @@ int main(int argc, char** argv) {
         return 1;
     }
     load_ranking(ranking_dir);
-    if (g_ranking_ok) note("ranking en %s (%zu puntajes)", ranking_dir.string().c_str(), g_scores.size());
+    if (g_ranking_ok)
+        note("ranking en %s (%zu puntajes, %zu jugadores)", ranking_dir.string().c_str(), g_scores.size(), g_players.size());
     else note("sin ranking: no se pudo usar la carpeta %s", ranking_dir.string().c_str());
     note("pixpang-server escuchando en el puerto %u", port);
 
@@ -659,6 +930,8 @@ int main(int argc, char** argv) {
     g_clients.clear();
     g_per_address.clear();
     g_scores.clear();
+    g_players.clear();
+    g_nick_owners.clear();
     sock::close(listener);
     return 0;
 }

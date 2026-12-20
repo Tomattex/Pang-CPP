@@ -85,9 +85,23 @@ def stream(seed, n):
     return random.Random(seed).randbytes(n)
 
 
+# Players: a few keys and nicknames shared by every worker, so they meet:
+# nicknames taken by another key, players renamed, scores replaced.
+KEYS = ["stresskey%02d%s" % (i, "x" * 12) for i in range(20)]
+NICKS = ["Jugador%d" % i for i in range(30)] + ["Pepe \u00f1%d" % i for i in range(5)]
+COUNTRIES = ["AR", "ES", "mx", "", "ZZZ", "1"]
+
+
+def identity():
+    """The fields a game adds after its nickname: key and country (or none, as older games)."""
+    if random.random() < 0.3:
+        return ""
+    return "\t" + random.choice(KEYS) + "\t" + random.choice(COUNTRIES)
+
+
 def host_room(src, nick="h"):
     h = Line(src)
-    h.send(f"PXSERVER 1 HOST\t{nick}\t2\t5\n")
+    h.send(f"PXSERVER 1 HOST\t{nick}\t2\t5{identity()}\n")
     room = h.line()
     if not room.startswith("ROOM "):
         raise RuntimeError("host got " + room)
@@ -123,7 +137,7 @@ def pair(src_a, src_b, nick_a, nick_b):
         if not any(g[1] == code for g in do_list(src_b)):
             fail("room %s missing from the list" % code)
     j = Line(src_b)
-    j.send(f"PXSERVER 1 JOIN\t{code}\t{nick_b}\n")
+    j.send(f"PXSERVER 1 JOIN\t{code}\t{nick_b}{identity()}\n")
     pj, ph = j.line(), h.line()
     if pj != "PEER\t" + nick_a or ph != "PEER\t" + nick_b:
         raise RuntimeError(f"bad PEER lines {pj!r} {ph!r}")
@@ -401,6 +415,57 @@ def do_score(src):
     note("score")
 
 
+def do_score_keyed(src):
+    """A score as games with a key send it: one player is in the ranking once."""
+    player, mode = random.randint(0, 1), random.choice((1, 2, 3))
+    points = random.randint(1, 1_000_000)
+    nick, key = random.choice(NICKS), random.choice(KEYS)
+    data = replay_bytes(nick, mode, points, player, random.randint(100, 100_000))
+    c = Line(src, timeout=30)
+    c.send(f"PXSERVER 1 SCORE\t{player}\t{mode}\t{points}\t{len(data)}\t{nick}\t{key}\t"
+           f"{random.choice(COUNTRIES)}\t{random.randint(0, 80)}\t{random.randint(0, 5000)}\n")
+    answer = c.line()
+    if answer in ("NO", "ERROR busy"):
+        note("score_keyed_no")
+        return c.close()
+    if answer != "SEND":
+        fail("keyed score got " + answer)
+        return c.close()
+    for i in range(0, len(data), 65536):
+        c.send(data[i:i + 65536])
+    result = c.line()
+    if not (result.startswith("RANK ") or result == "NO"):
+        fail("keyed score upload got " + result)
+    c.close()
+    note("score_keyed")
+
+
+def do_nick(src):
+    c = Line(src)
+    c.send(f"PXSERVER 1 NICK\t{random.choice(NICKS)}\t{random.choice(KEYS)}\t{random.choice(COUNTRIES)}\n")
+    got = c.line()
+    c.close()
+    if got not in ("OK", "TAKEN"):
+        return fail("nick got " + got)
+    note("nick_" + got.lower())
+
+
+def do_profile(src):
+    c = Line(src)
+    c.send(f"PXSERVER 1 PROFILE\t{random.choice(NICKS + ['nadie'])}\n")
+    lines = read_all_lines(c)
+    c.close()
+    if lines == ["ERROR player"]:
+        return note("profile_none")
+    if not lines or lines[-1] != "END" or not lines[0].startswith("PLAYER\t") or len(lines[0].split("\t")) != 8:
+        return fail("bad profile %r" % lines[:3])
+    for l in lines[1:-1]:
+        f = l.split("\t")
+        if f[0] != "BEST" or len(f) != 7 or f[1] not in ("1", "2", "3"):
+            return fail("bad profile line %r" % l)
+    note("profile")
+
+
 def do_score_bad(src):
     c = Line(src)
     line = random.choice(("PXSERVER 1 SCORE\t0\t0\t10\t100\n", "PXSERVER 1 SCORE\t2\t1\t10\t100\n",
@@ -426,8 +491,11 @@ def do_ranking(src):
     if not lines or lines[-1] != "END":
         return fail("ranking did not end with END: %r" % lines[-3:])
     scores = [l.split("\t") for l in lines[:-1]]
-    if len(scores) > 10 or any(len(f) != 8 or f[0] != "SCORE" for f in scores):
+    if len(scores) > 10 or any(len(f) != 9 or f[0] != "SCORE" for f in scores):
         return fail("bad ranking lines %r" % lines[:3])
+    nicks = [f[2].lower() for f in scores]
+    if len(set(nicks)) != len(nicks):  # each player (or nickname) once
+        fail("a nickname twice in the ranking %r" % nicks)
     points = [int(f[3]) for f in scores]
     if points != sorted(points, reverse=True):
         fail("ranking out of order %r" % points)
@@ -461,8 +529,9 @@ def do_download(src, score_id):
 
 SCENARIOS = [(do_list, 1), (do_host_vanish, 1), (do_pair, 2), (do_slow_reader, 2), (do_garbage, 1), (do_idle, 1),
              (do_join_bad, 1), (do_waiting_host, 1), (do_too_many, 1), (do_score, 1), (do_score_bad, 1),
-             (do_ranking, 1), (do_spectate, 2), (do_spectate_gone, 2), (do_watch_bad, 1)]
-WEIGHTS = [6, 4, 6, 1, 2, 1, 2, 2, 1, 4, 1, 3, 4, 1, 1]
+             (do_ranking, 1), (do_spectate, 2), (do_spectate_gone, 2), (do_watch_bad, 1), (do_score_keyed, 1),
+             (do_nick, 1), (do_profile, 1)]
+WEIGHTS = [6, 4, 6, 1, 2, 1, 2, 2, 1, 4, 1, 3, 4, 1, 1, 4, 2, 2]
 
 
 def worker(n):

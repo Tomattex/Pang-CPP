@@ -266,7 +266,8 @@ void game_ended(int points0, int points1, int level, const std::string& server, 
     q.info.seconds = seconds_from(q.journal, q.start);
     q.asked_at = SDL_GetTicks();
     if (ranked_player == 0 || ranked_player == 1)
-        ranking::submit(server, encode(q), ranked_player, q.info.mode, q.info.points[ranked_player]);
+        ranking::submit(server, encode(q), ranked_player, q.info.mode, q.info.points[ranked_player],
+                        q.info.names[ranked_player], q.info.level, q.info.seconds);
     g_question = std::move(q);
     g_game.reset();
 }

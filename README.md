@@ -185,13 +185,20 @@ No existe en el original: es un extra que no cambia nada del juego cuando no se 
   "Esperando al jugador 2", la partida queda publicada en la lista del servidor de partidas
   con tu apodo y el modo, y empieza sola cuando alguien entra.
 - **Unirse**: en el menú principal, el botón **Online** (arriba a la izquierda) muestra las
-  partidas abiertas (se actualiza cada 5 segundos). Elegís una con las flechas e Intro, el juego
-  se pone al día con el del host en un momento y aparecés en su partida como jugador 2.
+  partidas abiertas (se actualiza cada 5 segundos), cada una con la bandera de quien la creó.
+  Intro sobre una abre la tarjeta de ese jugador y otro Intro entra: el juego se pone al día con
+  el del host en un momento y aparecés en su partida como jugador 2.
 - **Mirar**: en esa misma lista aparecen las partidas en juego, "Ana vs Bob - Modo Aventura
-  (mirar)". Intro entra a mirarla en vivo, un poco detrás de los jugadores; Esc sale, y cuando la
-  partida termina se vuelve a la lista. Hasta 6 espectadores por partida.
-- **Apodo**: arriba en esa misma pantalla (Intro para cambiarlo). Se guarda en `online.cfg` y
-  es lo que ven los demás en la lista y en el marcador.
+  (mirar)", con la bandera de cada uno. Intro (y otro Intro en la tarjeta) entra a mirarla en
+  vivo, un poco detrás de los jugadores; Esc sale, y cuando la partida termina se vuelve a la
+  lista. Hasta 6 espectadores por partida.
+- **Apodo**: arriba en esa misma pantalla, con tu bandera. Intro abre tu propia tarjeta y otro
+  Intro lo cambia. Se guarda en `online.cfg` y es lo que ven los demás en la lista y en el
+  marcador. El primero que usa un apodo se lo queda: si es de otro jugador, el juego avisa y
+  vuelve al anterior.
+- **Perfiles**: la tarjeta de un jugador (Intro sobre él en Partidas o Ranking) muestra su
+  país, su mejor puntaje de cada modo (con el puesto si está en el ranking), cuántas partidas
+  jugó (y cuántas online) y desde cuándo juega. Esc la cierra.
 - **Por IP**: abajo en esa pantalla se puede escribir la IP de alguien en vez de usar la lista
   (para una LAN, o sin servidor; el host necesita el puerto TCP 7777 abierto).
 
@@ -212,6 +219,15 @@ conexión se corta con un aviso y cada uno sigue solo. El invitado no escribe na
 mientras juega en la partida de otro.
 
 Solo se conectan dos ejecutables compilados del mismo commit y con los mismos datos del juego.
+
+Quién es cada jugador: la primera vez el juego anota en `online.cfg` una clave al azar
+(`clave=`), que solo viaja al servidor de partidas y es lo que hace tuyo el apodo y tu perfil
+(si cambiás de apodo, el perfil te sigue; copiando `online.cfg` a otra compu, también). El país
+es la región configurada en Windows (en Linux, la de `LANG`); `pais=XX` en `online.cfg` (dos
+letras, ISO 3166) lo cambia. Las banderas son las de famfamfam (dominio público) y los nombres
+de los países, los de i18n-iso-countries (MIT), en los siete idiomas del juego
+(`tools/make_flags.py`). Las dibuja el motor encima de la pantalla y no procesos del juego: la
+bandera propia es de esa máquina y lo que hacen los procesos tiene que ser igual en las dos.
 
 Para los espectadores, el host de una sesión creada con el servidor la deja listada ahí mientras
 dura, y por cada espectador abre otra conexión por la que le manda su diario y después cada
@@ -249,8 +265,13 @@ repetición. Si entra, aparece "¡Entraste al ranking online! Puesto N". En una 
 el host manda el del jugador 1 y el invitado el del 2. Hay ranking de Locura, Aventura y Safari
 (el personalizado no, porque cada uno tiene sus pantallas).
 
-En **Online → Ranking**, Intro sobre el modo lo cambia, e Intro sobre un puntaje descarga su
-repetición y la muestra; al terminar se vuelve ahí. El servidor no puede re-ejecutar las
+Cada jugador está una sola vez por modo, con su mejor puntaje: uno mejor reemplaza al anterior
+(y a su repetición), uno igual o peor no entra. Una partida que no sumó puntos (abrir una
+guardada y salir) no va al ranking ni pregunta por la repetición.
+
+En **Online → Ranking**, Intro sobre el modo lo cambia, e Intro sobre un puntaje abre la
+tarjeta de ese jugador; otro Intro descarga la repetición y la muestra, y al terminar se vuelve
+ahí. El servidor no puede re-ejecutar las
 partidas (no tiene el juego), así que confía en lo que le mandan: la repetición queda a la vista
 de todos.
 
@@ -259,7 +280,11 @@ de todos.
 `pixpang-server` (`src/tools/server.cpp`) guarda la lista de partidas abiertas y hace de puente
 entre los dos jugadores: nadie abre puertos y nadie ve la IP de nadie. También guarda el ranking
 en una carpeta (`index.tsv` y la repetición de cada puntaje, hasta 4 MB cada una; 30 puntajes en
-total), el segundo argumento: `pixpang-server [puerto] [carpeta]`, por defecto `./ranking`. Es un programa aparte, sin
+total) y los jugadores (`players.tsv`: apodo, país, partidas, mejores puntajes y el SHA-256 de
+su clave, nunca la clave), el segundo argumento: `pixpang-server [puerto] [carpeta]`, por
+defecto `./ranking`. Al arrancar deja a cada jugador una vez por modo en el ranking; los puntajes
+de antes de las claves son de su apodo hasta que alguien lo toma con su clave, y entonces pasan
+a ser de ese jugador. Es un programa aparte, sin
 SDL, que en cuanto empareja a dos solo pasa bytes de uno al otro. Está pensado para quedar
 andando meses: cada conexión tiene tiempo límite en cada estado, la memoria por conexión está
 acotada (si uno manda más rápido de lo que el otro lee, se le deja de leer y TCP lo frena) y hay
@@ -270,7 +295,7 @@ LeakSanitizer (`.github/workflows/server.yml`).
 
 En un VPS con Debian 13 (el repo es privado: `git clone` pide tu usuario y un token de GitHub
 como contraseña; el servidor solo necesita `CMakeLists.txt`, `src/tools/server.cpp`, `src/engine/socket.*`,
-`src/engine/bytes.hpp` y `src/engine/input.hpp`):
+`src/engine/bytes.hpp`, `src/engine/sha256.hpp` y `src/engine/input.hpp`):
 
 ```sh
 sudo apt install g++ cmake git

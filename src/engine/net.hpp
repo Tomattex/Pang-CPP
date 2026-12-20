@@ -37,6 +37,15 @@ inline constexpr uint16_t kDefaultServerPort = 7778;  // game server (list of ga
 // While this machine catches up with a host these do nothing: the calls then
 // come from the host's past, not from this player.
 
+// Who this machine's player is for the game server: a secret `key` of theirs
+// (it keeps their nickname theirs) and their `country` (two letters, or "").
+// The key only ever goes to the game server.
+void set_identity(const std::string& key, const std::string& country);
+const std::string& own_key();
+const std::string& own_country();
+// The country the system is set to (two letters), "" if it does not say.
+std::string system_country();
+
 // How a hosted game shows in the game server's list.
 struct Listing {
     std::string nick;
@@ -65,6 +74,7 @@ struct Game {
     int mode = 0, level = 0;
     bool playing = false;  // a session under way, to watch (nick2: the second player)
     std::string nick2;
+    std::string country, country2;  // the players' (two letters, or "")
 };
 void refresh_games(const std::string& server);
 enum class ListStatus { Idle, Loading, Ready, Failed };

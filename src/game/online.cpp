@@ -3,9 +3,13 @@
 #include "game/online.hpp"
 
 #include <algorithm>
+#include <map>
 #include <memory>
+#include <random>
 #include <vector>
 
+#include "engine/graphics.hpp"
+#include "engine/journal.hpp"
 #include "engine/net.hpp"
 #include "engine/overlay.hpp"
 #include "engine/ranking.hpp"
@@ -22,7 +26,9 @@ namespace {
 
 enum class W {
     Waiting, BackKey, Nick, Games, Searching, NoGames, ServerDown, JoinIp, ChooseKeys,
-    TabReplays, NoReplays, ReplayKeys, DeleteAgain, TabRanking, LoadingRanking, NoScores, Watch, Count
+    TabReplays, NoReplays, ReplayKeys, DeleteAgain, TabRanking, LoadingRanking, NoScores, Watch,
+    NickTaken, CardWatch, CardJoin, CardSpectate, CardNick, LoadingProfile, NoProfile, GamesPlayed, PlayingSince,
+    Place, Count
 };
 constexpr int kNetWords = static_cast<int>(fx::net::Text::Desync) + 1;
 constexpr int kReplayWords = static_cast<int>(fx::replay::Text::LiveEnded) + 1;
@@ -59,7 +65,10 @@ const Language kLanguages[] = {
      {"Esperando al jugador 2...", "Esc - Volver", "Apodo: ", "Partidas", "Buscando partidas...",
       "No hay partidas abiertas", "No se pudo conectar con el servidor de partidas", "Unirse por IP: ",
       "Intro - Elegir     Esc - Volver",
-      "Repeticiones", "No hay repeticiones guardadas", "Intro - Ver    Supr - Borrar    Esc - Volver", "Supr otra vez para borrarla", "Ranking", "Cargando el ranking...", "Todavía no hay puntajes", "mirar"},
+      "Repeticiones", "No hay repeticiones guardadas", "Intro - Ver    Supr - Borrar    Esc - Volver", "Supr otra vez para borrarla", "Ranking", "Cargando el ranking...", "Todavía no hay puntajes", "mirar",
+      "Ese apodo ya es de otro jugador", "Intro - Ver la repetición    Esc - Volver", "Intro - Unirse    Esc - Volver",
+      "Intro - Mirar    Esc - Volver", "Intro - Cambiar el apodo    Esc - Volver", "Cargando el perfil...",
+      "Todavía no jugó online", "Partidas: %s  (%s online)", "Jugando desde el %s", "puesto %s"},
      {"¡Entraste al ranking online! Puesto %s", "Descargando la repetición...", "No se pudo descargar la repetición"}},
     {"english",
      {"Your IP: %s", "Listed as %s (code %s)", "Connecting to the game server...", "Player 2 is connecting...",
@@ -79,7 +88,10 @@ const Language kLanguages[] = {
       "Live  -  Esc: leave", "Joining to watch the game... %s", "The game you were watching is over"},
      {"Waiting for player 2...", "Esc - Back", "Nickname: ", "Games", "Looking for games...", "No open games",
       "Could not reach the game server", "Join by IP: ", "Enter - Choose     Esc - Back",
-      "Replays", "No replays saved", "Enter - Watch    Del - Delete    Esc - Back", "Del again to delete it", "Ranking", "Loading the ranking...", "No scores yet", "watch"},
+      "Replays", "No replays saved", "Enter - Watch    Del - Delete    Esc - Back", "Del again to delete it", "Ranking", "Loading the ranking...", "No scores yet", "watch",
+      "That nickname belongs to another player", "Enter - Watch the replay    Esc - Back", "Enter - Join    Esc - Back",
+      "Enter - Watch    Esc - Back", "Enter - Change the nickname    Esc - Back", "Loading the profile...",
+      "Has not played online yet", "Games: %s  (%s online)", "Playing since %s", "place %s"},
      {"You made the online ranking! Place %s", "Downloading the replay...", "Could not download the replay"}},
     {"catala",
      {"La teva IP: %s", "A la llista com a %s (codi %s)", "Connectant amb el servidor de partides...",
@@ -101,7 +113,10 @@ const Language kLanguages[] = {
      {"Esperant el jugador 2...", "Esc - Tornar", "Àlies: ", "Partides", "Buscant partides...",
       "No hi ha partides obertes", "No s'ha pogut connectar amb el servidor de partides", "Unir-se per IP: ",
       "Intro - Triar     Esc - Tornar",
-      "Repeticions", "No hi ha repeticions desades", "Intro - Veure    Supr - Esborrar    Esc - Tornar", "Supr un altre cop per esborrar-la", "Rànquing", "Carregant el rànquing...", "Encara no hi ha puntuacions", "mirar"},
+      "Repeticions", "No hi ha repeticions desades", "Intro - Veure    Supr - Esborrar    Esc - Tornar", "Supr un altre cop per esborrar-la", "Rànquing", "Carregant el rànquing...", "Encara no hi ha puntuacions", "mirar",
+      "Aquest àlies ja és d'un altre jugador", "Intro - Veure la repetició    Esc - Tornar", "Intro - Unir-se    Esc - Tornar",
+      "Intro - Mirar    Esc - Tornar", "Intro - Canviar l'àlies    Esc - Tornar", "Carregant el perfil...",
+      "Encara no ha jugat en línia", "Partides: %s  (%s en línia)", "Jugant des del %s", "lloc %s"},
      {"Has entrat al rànquing en línia! Lloc %s", "Baixant la repetició...", "No s'ha pogut baixar la repetició"}},
     {"galego",
      {"A túa IP: %s", "Na lista como %s (código %s)", "Conectando co servidor de partidas...",
@@ -123,7 +138,10 @@ const Language kLanguages[] = {
      {"Agardando polo xogador 2...", "Esc - Volver", "Alcume: ", "Partidas", "Buscando partidas...",
       "Non hai partidas abertas", "Non se puido conectar co servidor de partidas", "Unirse por IP: ",
       "Intro - Escoller     Esc - Volver",
-      "Repeticións", "Non hai repeticións gardadas", "Intro - Ver    Supr - Borrar    Esc - Volver", "Supr outra vez para borrala", "Ranking", "Cargando o ranking...", "Aínda non hai puntuacións", "mirar"},
+      "Repeticións", "Non hai repeticións gardadas", "Intro - Ver    Supr - Borrar    Esc - Volver", "Supr outra vez para borrala", "Ranking", "Cargando o ranking...", "Aínda non hai puntuacións", "mirar",
+      "Ese alcume xa é doutro xogador", "Intro - Ver a repetición    Esc - Volver", "Intro - Unirse    Esc - Volver",
+      "Intro - Mirar    Esc - Volver", "Intro - Cambiar o alcume    Esc - Volver", "Cargando o perfil...",
+      "Aínda non xogou en liña", "Partidas: %s  (%s en liña)", "Xogando dende o %s", "posto %s"},
      {"Entraches no ranking en liña! Posto %s", "Descargando a repetición...", "Non se puido descargar a repetición"}},
     {"portuguese",
      {"O seu IP: %s", "Na lista como %s (código %s)", "Conectando com o servidor de partidas...",
@@ -145,7 +163,10 @@ const Language kLanguages[] = {
      {"Esperando o jogador 2...", "Esc - Voltar", "Apelido: ", "Partidas", "Procurando partidas...",
       "Não há partidas abertas", "Não foi possível conectar com o servidor de partidas", "Entrar por IP: ",
       "Enter - Escolher     Esc - Voltar",
-      "Repetições", "Não há repetições salvas", "Enter - Ver    Del - Apagar    Esc - Voltar", "Del de novo para apagar", "Ranking", "Carregando o ranking...", "Ainda não há pontuações", "assistir"},
+      "Repetições", "Não há repetições salvas", "Enter - Ver    Del - Apagar    Esc - Voltar", "Del de novo para apagar", "Ranking", "Carregando o ranking...", "Ainda não há pontuações", "assistir",
+      "Esse apelido já é de outro jogador", "Enter - Ver a repetição    Esc - Voltar", "Enter - Entrar    Esc - Voltar",
+      "Enter - Assistir    Esc - Voltar", "Enter - Mudar o apelido    Esc - Voltar", "Carregando o perfil...",
+      "Ainda não jogou online", "Partidas: %s  (%s online)", "Jogando desde %s", "posição %s"},
      {"Você entrou no ranking online! Posição %s", "Baixando a repetição...", "Não foi possível baixar a repetição"}},
     {"italiano",
      {"Il tuo IP: %s", "In lista come %s (codice %s)", "Connessione al server delle partite...",
@@ -167,7 +188,11 @@ const Language kLanguages[] = {
      {"In attesa del giocatore 2...", "Esc - Indietro", "Soprannome: ", "Partite", "Ricerca partite...",
       "Nessuna partita aperta", "Impossibile raggiungere il server delle partite", "Entra per IP: ",
       "Invio - Scegli     Esc - Indietro",
-      "Replay", "Nessun replay salvato", "Invio - Guarda    Canc - Elimina    Esc - Indietro", "Canc di nuovo per eliminarlo", "Classifica", "Caricamento della classifica...", "Ancora nessun punteggio", "guarda"},
+      "Replay", "Nessun replay salvato", "Invio - Guarda    Canc - Elimina    Esc - Indietro", "Canc di nuovo per eliminarlo", "Classifica", "Caricamento della classifica...", "Ancora nessun punteggio", "guarda",
+      "Questo soprannome è già di un altro giocatore", "Invio - Guarda il replay    Esc - Indietro",
+      "Invio - Entra    Esc - Indietro", "Invio - Guarda    Esc - Indietro", "Invio - Cambia soprannome    Esc - Indietro",
+      "Caricamento del profilo...", "Non ha ancora giocato online", "Partite: %s  (%s online)", "Gioca dal %s",
+      "posizione %s"},
      {"Sei entrato nella classifica online! Posizione %s", "Download del replay...", "Impossibile scaricare il replay"}},
     {"france",
      {"Ton IP : %s", "Dans la liste comme %s (code %s)", "Connexion au serveur de parties...",
@@ -189,7 +214,11 @@ const Language kLanguages[] = {
      {"En attente du joueur 2...", "Esc - Retour", "Pseudo : ", "Parties", "Recherche de parties...",
       "Aucune partie ouverte", "Impossible de joindre le serveur de parties", "Rejoindre par IP : ",
       "Entrée - Choisir     Esc - Retour",
-      "Replays", "Aucun replay enregistré", "Entrée - Voir    Suppr - Effacer    Esc - Retour", "Suppr encore pour l'effacer", "Classement", "Chargement du classement...", "Pas encore de scores", "regarder"},
+      "Replays", "Aucun replay enregistré", "Entrée - Voir    Suppr - Effacer    Esc - Retour", "Suppr encore pour l'effacer", "Classement", "Chargement du classement...", "Pas encore de scores", "regarder",
+      "Ce pseudo est déjà celui d'un autre joueur", "Entrée - Voir le replay    Esc - Retour",
+      "Entrée - Rejoindre    Esc - Retour", "Entrée - Regarder    Esc - Retour", "Entrée - Changer de pseudo    Esc - Retour",
+      "Chargement du profil...", "N'a pas encore joué en ligne", "Parties : %s  (%s en ligne)", "Joue depuis le %s",
+      "place %s"},
      {"Tu es entré dans le classement en ligne ! Place %s", "Téléchargement du replay...", "Impossible de télécharger le replay"}},
 };
 
@@ -207,6 +236,19 @@ std::string current_language() {
 }
 
 std::string word(W w) { return language(current_language()).menu[static_cast<int>(w)]; }
+
+// A word with its %s filled in, in order.
+std::string word(W w, const std::string& a, const std::string& b = {}) {
+    std::string out = word(w);
+    size_t at = 0;
+    for (const std::string* arg : {&a, &b}) {
+        at = out.find("%s", at);
+        if (at == std::string::npos) break;
+        out.replace(at, 2, *arg);
+        at += arg->size();
+    }
+    return out;
+}
 
 std::string net_text(fx::net::Text id, const std::string& lang) {
     return language(lang.empty() ? current_language() : lang).net[static_cast<int>(id)];
@@ -230,9 +272,11 @@ std::string mode_name(int mode, int level) {
 // apodo=    this player's nickname
 // ip=       the last address typed to join
 // servidor= the game server (address[:port]); empty: the one the game was built with
+// clave=    this player's secret for the game server (made once): it keeps the nickname theirs
+// pais=     their country, two letters (ISO 3166); empty: the system's region
 
 struct Config {
-    std::string nick, ip, server;
+    std::string nick, ip, server, key, country;
 };
 
 constexpr const char* kConfigFile = "./online.cfg";
@@ -252,6 +296,8 @@ Config read_config() {
         if (line.starts_with("apodo=")) c.nick = line.substr(6);
         if (line.starts_with("ip=")) c.ip = line.substr(3);
         if (line.starts_with("servidor=")) c.server = line.substr(9);
+        if (line.starts_with("clave=")) c.key = line.substr(6);
+        if (line.starts_with("pais=")) c.country = line.substr(5);
         pos = end + 1;
     }
     return c;
@@ -261,7 +307,8 @@ Config read_config() {
 // journal (the host's typing would end up in it).
 void write_config(const Config& c) {
     if (fx::net::replaying()) return;
-    const std::string text = "apodo=" + c.nick + "\nip=" + c.ip + "\nservidor=" + c.server + "\n";
+    const std::string text = "apodo=" + c.nick + "\nip=" + c.ip + "\nservidor=" + c.server + "\nclave=" + c.key +
+                             "\npais=" + c.country + "\n";
     fx::write_file(fx::resolve(kConfigFile), text.data(), text.size());
 }
 
@@ -275,6 +322,13 @@ std::string trim(const std::string& s) {
 // Somebody who never chose a nickname still needs one.
 std::string nick_of(const Config& c) {
     return c.nick.empty() ? "PiX" + itoa(time() % 1000) : c.nick;
+}
+
+// The country this player shows: online.cfg's, or the system's.
+std::string country_of(const Config& c) {
+    std::string country = trim(c.country);
+    for (char& ch : country) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return country.size() == 2 ? country : fx::net::system_country();
 }
 
 fx::net::Me me(const Config& c) {
@@ -334,6 +388,76 @@ int online_button() {
 // The main menu's other buttons check `elegido` against their own number.
 constexpr int kOnlineButton = 50;
 
+// --- Countries -------------------------------------------------------------------------------
+// Their flags are drawn by the engine over the screen (fx::overlay), not by
+// processes: this player's own country is this machine's, and what the game's
+// processes do has to be the same on every machine that runs the game.
+
+#include "game/banderas.inc"
+
+const Country* country_entry(const std::string& code) {
+    for (const Country& c : kCountries)
+        if (code == c.code) return &c;
+    return nullptr;
+}
+
+std::string country_name(const std::string& code) {
+    const Country* c = country_entry(code);
+    if (!c) return {};
+    const std::string lang = current_language();
+    for (size_t i = 0; i < std::size(kLanguages); ++i)
+        if (lang == kLanguages[i].name) return c->names[i];
+    return c->names[1];  // english
+}
+
+constexpr int kFlagScale = 2;  // drawn at twice their size, like the game's pixels
+constexpr int kFlagGap = 8;    // after a flag in a line
+
+// The flag of `code` (two letters), null if there is none.
+fx::Map* flag(const std::string& code) {
+    static std::unique_ptr<fx::Map> atlas = fx::image_from_memory(kFlagAtlas, sizeof kFlagAtlas);
+    static std::map<std::string, std::unique_ptr<fx::Map>> flags;
+    if (const auto it = flags.find(code); it != flags.end()) return it->second.get();
+    const Country* c = country_entry(code);
+    std::unique_ptr<fx::Map>& out = flags[code];
+    if (!c || c->flag < 0 || !atlas) return nullptr;
+    out = std::make_unique<fx::Map>(c->flag_width, kFlagHeight);
+    const int x0 = c->flag % kFlagColumns * kFlagWidth, y0 = c->flag / kFlagColumns * kFlagHeight;
+    for (int y = 0; y < kFlagHeight; ++y)
+        for (int x = 0; x < c->flag_width; ++x) out->set_pixel(x, y, atlas->pixel(x0 + x, y0 + y));
+    out->mark_dirty();
+    return out.get();
+}
+
+int flag_width(const std::string& code) {
+    const fx::Map* f = flag(code);
+    return f ? f->width() * kFlagScale + kFlagGap : 0;
+}
+
+// The flags the Online screen shows this frame (it says so every frame it runs).
+struct ShownFlag {
+    std::string code;
+    int x, y;  // top left
+};
+std::vector<ShownFlag> g_flags;
+int g_flags_frame = -10;
+
+void show_flag(const std::string& code, int x, int y_centre) {
+    if (flag(code)) g_flags.push_back({code, x, y_centre - kFlagHeight * kFlagScale / 2});
+}
+
+void draw_flags() {
+    if (fx::journal::frames() - g_flags_frame > 1) return;  // the screen is gone
+    for (const ShownFlag& f : g_flags)
+        if (fx::Map* m = flag(f.code)) fx::overlay::image(*m, f.x, f.y, kFlagScale);
+}
+
+// A line of the Online screen: pieces of text and flags, left to right.
+struct Piece {
+    std::string text, country;  // a flag when `country` is set
+};
+using Line = std::vector<Piece>;
+
 // --- Replays ---------------------------------------------------------------------------------
 
 // "Tomás", or "Tomás / Ana" when both played.
@@ -354,9 +478,36 @@ std::string fit(int font, std::string text, int width) {
     return text + "...";
 }
 
-std::string ranking_line(int place, const fx::ranking::Entry& e) {
-    return itoa(place) + ".  " + e.nick + "  -  " + itoa(e.points) +
-           (modo_ranking == 2 && e.level > 0 ? "  -  " + textos[53] + " " + itoa(e.level) : std::string());
+// Writes `line` from (x, y) (its vertical centre) in the game's font, cut to
+// `width` pixels in all; its flags go to the engine (show_flag()).
+void write_line(std::vector<int>& texts, int x, int y, const Line& line, int width) {
+    const int right = x + width;
+    for (const Piece& piece : line) {
+        if (!piece.country.empty()) {
+            const int w = flag_width(piece.country);
+            if (w && x + w < right) show_flag(piece.country, x, y), x += w;
+            continue;
+        }
+        if (piece.text.empty() || x >= right) continue;
+        const std::string shown = fit(fnt1, piece.text, right - x);
+        texts.push_back(write(fnt1, x, y, 3, shown));
+        x += text_width(fnt1, shown);
+    }
+}
+
+Line ranking_line(int place, const fx::ranking::Entry& e) {
+    return {{itoa(place) + ".  ", {}},
+            {{}, e.country},
+            {e.nick + "  -  " + itoa(e.points) +
+                 (modo_ranking == 2 && e.level > 0 ? "  -  " + textos[53] + " " + itoa(e.level) : std::string()),
+             {}}};
+}
+
+Line game_line(const fx::net::Game& game) {
+    if (game.playing)  // a game under way, to watch
+        return {{{}, game.country}, {game.nick + "  vs  ", {}}, {{}, game.country2},
+                {game.nick2 + "  -  " + mode_name(game.mode, game.level) + "  (" + word(W::Watch) + ")", {}}};
+    return {{{}, game.country}, {game.nick + "  -  " + mode_name(game.mode, game.level), {}}};
 }
 
 std::string replay_line(const fx::replay::Info& r) {
@@ -427,6 +578,19 @@ std::string online_name(int player, const std::string& otherwise) {
 }
 
 void setup_online() {
+    // Who this player is for the game server, from now on.
+    Config config = read_config();
+    if (config.key.empty() && !fx::net::replaying()) {
+        static constexpr char kHex[] = "0123456789abcdef";
+        std::random_device random;
+        for (int i = 0; i < 32; ++i) config.key += kHex[random() % 16];
+        write_config(config);
+    }
+    fx::net::set_identity(config.key, country_of(config));
+    static bool layer = false;
+    if (!layer) fx::overlay::add_layer(draw_flags);
+    layer = true;
+
     fx::overlay::Look look;
     look.font = "./fnt/textos.fnt";
     look.palette_font = "./fnt/creditos.fnt";  // the first font Main loads gives the palette
@@ -575,7 +739,7 @@ fx::Task Int3pestana::run() {
     z = -1;
     while (exists(pantalla)) {
         const bool shown = seccion_online == seccion;
-        alpha = shown ? 255 : 120;
+        alpha = tarjeta_online ? 0 : shown ? 255 : 120;
         size = shown ? 100 : 80;
         co_await frame();
     }
@@ -595,6 +759,7 @@ fx::Task Int3unirse::run() {
     constexpr int kShown = 5;  // rows of a list at once
     constexpr int kNickY = 180, kTabsY = 225, kRowsY = 262, kRowStep = 34, kLastY = 440, kKeysY = 520;
     constexpr int kListWidth = 730;
+    constexpr int kCardY = 190, kCardStep = 30;  // the profile card's first line, and the next ones
     Config config = read_config();
     std::string nick = nick_of(config);
     enum { kNone, kEditNick, kEditIp };
@@ -606,6 +771,15 @@ fx::Task Int3unirse::run() {
     int first = 0;            // the first replay shown (the list scrolls)
     bool delete_asked = false;  // Del once: the next one deletes
     std::vector<int> texts;
+    // A new nickname waiting for the server's answer, and the one to go back
+    // to if it is another player's.
+    std::string claiming, before_claim;
+    // A player's profile card (Enter on them), and what Enter does from it.
+    enum { kCardNone, kCardWatch, kCardJoin, kCardSpectate, kCardNick };
+    int card = kCardNone;
+    std::string card_nick, card_country, card_replay;
+    fx::net::Game card_game;
+    int card_back = 0;  // the card's panel
 
     co_await frame(retraso);
     let_me_alone();
@@ -622,15 +796,31 @@ fx::Task Int3unirse::run() {
     while (key(_enter)) co_await frame();
     if (seccion == kSeccionRepeticiones) fx::replay::refresh_list();
     if (seccion == kSeccionRanking) fx::ranking::refresh(server_of(config), modo_ranking);
+    // The server learns who this is (and keeps the nickname theirs).
+    if (!config.nick.empty()) fx::ranking::claim(server_of(config), config.nick);
     for (;;) {
         seccion_online = seccion;  // the section names follow it, and a replay comes back to it
+        tarjeta_online = card != kCardNone;
         if (seccion == kSeccionPartidas && frames++ % 300 == 0) fx::net::refresh_games(server_of(config));  // every 5 s
         // The ranking too: a list that did not come is asked for again.
         if (seccion == kSeccionRanking && frames++ % 300 == 0) fx::ranking::refresh(server_of(config), modo_ranking);
 
+        // The server's answer about a new nickname: someone else's goes back.
+        if (!claiming.empty() && fx::ranking::claimed_nick() == claiming &&
+            fx::ranking::claimed() != fx::ranking::Claim::None) {
+            if (fx::ranking::claimed() == fx::ranking::Claim::Taken) {
+                nick = config.nick = before_claim;
+                write_config(config);
+                fx::overlay::notice(word(W::NickTaken));
+            }
+            claiming.clear();
+        }
+        const bool nick_taken = claiming.empty() && fx::ranking::claimed_nick() == nick &&
+                                fx::ranking::claimed() == fx::ranking::Claim::Taken;
+
         // The section's rows: `head` fixed ones (the ranking's mode), then a
         // list that scrolls, then the address to join (Partidas).
-        std::vector<std::string> rows;
+        std::vector<Line> rows;
         std::string empty, detail;
         std::vector<fx::net::Game> games;
         const std::vector<fx::replay::Info>& replays = fx::replay::list();
@@ -642,13 +832,7 @@ fx::Task Int3unirse::run() {
             // The newest games first.
             games.assign(fx::net::games().rbegin(), fx::net::games().rend());
             if (games.size() > kShown) games.resize(kShown);
-            for (const fx::net::Game& game : games) {
-                if (game.playing)  // a game under way, to watch
-                    rows.push_back(game.nick + " vs " + game.nick2 + "  -  " + mode_name(game.mode, game.level) + "  (" +
-                                   word(W::Watch) + ")");
-                else
-                    rows.push_back(game.nick + "  -  " + mode_name(game.mode, game.level));
-            }
+            for (const fx::net::Game& game : games) rows.push_back(game_line(game));
             if (games.empty()) {
                 const fx::net::ListStatus st = fx::net::games_status();
                 empty = st == fx::net::ListStatus::Failed ? word(W::ServerDown)
@@ -663,7 +847,7 @@ fx::Task Int3unirse::run() {
                         : st == fx::ranking::Status::Failed                  ? word(W::ServerDown)
                                                                              : word(W::NoScores);
         } else {
-            for (const fx::replay::Info& r : replays) rows.push_back(replay_line(r));
+            for (const fx::replay::Info& r : replays) rows.push_back({{replay_line(r), {}}});
             if (replays.empty()) empty = word(W::NoReplays);
         }
         const int count = static_cast<int>(rows.size());
@@ -684,22 +868,75 @@ fx::Task Int3unirse::run() {
         if (seccion == kSeccionRepeticiones && on_item)
             detail = delete_asked ? word(W::DeleteAgain) : when_detail(replays[item].date, replays[item].seconds);
         if (seccion == kSeccionRanking && on_item) detail = when_detail(scores[item].date, scores[item].seconds);
+        if (row == 0 && nick_taken) detail = word(W::NickTaken);
 
         for (int t : texts) delete_text(t);
         texts.clear();
+        g_flags.clear();
+        g_flags_frame = fx::journal::frames();
         const std::string typed = typing + prompt;
-        texts.push_back(write(fnt1, 50, kNickY, 3, word(W::Nick) + (editing == kEditNick ? typed : nick)));
-        const int list_y = kRowsY + kRowStep * head;
-        if (seccion == kSeccionRanking) texts.push_back(write(fnt1, 50, kRowsY, 3, "< " + mode_name(modo_ranking, 0) + " >"));
-        for (int i = first; i < count && i < first + shown; ++i)
-            texts.push_back(write(fnt1, 50, list_y + kRowStep * (i - first), 3, fit(fnt1, rows[i], kListWidth)));
-        if (!empty.empty()) texts.push_back(write(fnt1, 400, list_y, 4, empty));
-        if (seccion == kSeccionPartidas)
-            texts.push_back(write(fnt1, 50, kLastY, 3, word(W::JoinIp) + (editing == kEditIp ? typed : config.ip)));
-        if (!detail.empty()) texts.push_back(write(fnt1, 400, kLastY, 4, detail));
-        texts.push_back(write(fnt1, 400, kKeysY, 4, word(seccion == kSeccionRepeticiones ? W::ReplayKeys : W::ChooseKeys)));
-        y = row == 0 ? kNickY : row == 1 ? kTabsY : row == ip_row ? kLastY : on_mode ? kRowsY
-          : list_y + kRowStep * (item - first);
+        if (card == kCardNone) {
+            Line nick_line = {{word(W::Nick) + (editing == kEditNick ? typed : nick) + (nick_taken ? "  (!)" : ""), {}}};
+            if (editing != kEditNick) nick_line.push_back({"  ", {}}), nick_line.push_back({{}, fx::net::own_country()});
+            write_line(texts, 50, kNickY, nick_line, kListWidth);
+            const int list_y = kRowsY + kRowStep * head;
+            if (seccion == kSeccionRanking) texts.push_back(write(fnt1, 50, kRowsY, 3, "< " + mode_name(modo_ranking, 0) + " >"));
+            for (int i = first; i < count && i < first + shown; ++i)
+                write_line(texts, 50, list_y + kRowStep * (i - first), rows[i], kListWidth);
+            if (!empty.empty()) texts.push_back(write(fnt1, 400, list_y, 4, empty));
+            if (seccion == kSeccionPartidas)
+                texts.push_back(write(fnt1, 50, kLastY, 3, word(W::JoinIp) + (editing == kEditIp ? typed : config.ip)));
+            if (!detail.empty()) texts.push_back(write(fnt1, 400, kLastY, 4, detail));
+            texts.push_back(write(fnt1, 400, kKeysY, 4, word(seccion == kSeccionRepeticiones ? W::ReplayKeys : W::ChooseKeys)));
+            y = row == 0 ? kNickY : row == 1 ? kTabsY : row == ip_row ? kLastY : on_mode ? kRowsY
+              : list_y + kRowStep * (item - first);
+        } else {
+            // The card: the player, their country, their best score of each
+            // mode and how much they play (once the server says).
+            const fx::ranking::Profile& pf = fx::ranking::profile();
+            const fx::ranking::ProfileStatus st = fx::ranking::profile_status();
+            const bool arrived = pf.asked == card_nick && st != fx::ranking::ProfileStatus::Idle &&
+                                 st != fx::ranking::ProfileStatus::Loading;
+            const bool known = arrived && st == fx::ranking::ProfileStatus::Ready;
+            const std::string country = known && !pf.country.empty() ? pf.country : card_country;
+            const std::string who = known && !pf.nick.empty() ? pf.nick : card_nick;
+            std::vector<std::string> lines;
+            lines.push_back(country_name(country));
+            lines.push_back({});
+            if (!arrived) {
+                lines.push_back(word(W::LoadingProfile));
+            } else if (st == fx::ranking::ProfileStatus::Failed) {
+                lines.push_back(word(W::ServerDown));
+            } else if (!known) {
+                lines.push_back(word(W::NoProfile));
+            } else {
+                for (int mode = 1; mode <= 3; ++mode) {
+                    std::string line = mode_name(mode, 0) + ":  -";
+                    for (const fx::ranking::Best& b : pf.best)
+                        if (b.mode == mode)
+                            line = mode_name(mode, 0) + ":  " + itoa(b.points) +
+                                   (b.place > 0 ? "  (" + word(W::Place, itoa(b.place)) + ")" : std::string());
+                    lines.push_back(line);
+                }
+                if (pf.first > 0) {
+                    lines.push_back({});
+                    lines.push_back(word(W::GamesPlayed, itoa(pf.games), itoa(pf.online)));
+                    lines.push_back(word(W::PlayingSince, ftime("%d/%m/%Y", static_cast<int>(pf.first))));
+                }
+            }
+            // The panel takes the widest line, and the name with its flag on top.
+            const int title_w = text_width(fnt1, who) + flag_width(country);
+            int widest = title_w;
+            for (const std::string& line : lines) widest = std::max(widest, text_width(fnt1, line));
+            if (card_back) P(card_back).size_x = std::max(100, (widest + 80) * 100 / 400);
+            write_line(texts, 400 - title_w / 2, kCardY, {{{}, country}, {who, {}}}, title_w + 1);
+            for (size_t i = 0; i < lines.size(); ++i)
+                if (!lines[i].empty()) texts.push_back(write(fnt1, 400, kCardY + kCardStep * static_cast<int>(i + 1), 4, lines[i]));
+            const W keys = card == kCardWatch ? W::CardWatch : card == kCardJoin ? W::CardJoin
+                         : card == kCardSpectate ? W::CardSpectate : W::CardNick;
+            texts.push_back(write(fnt1, 400, kKeysY, 4, word(keys)));
+            y = -100;  // no marker over the card
+        }
 
         if (editing != kNone) {
             // Typing, like the game's own input() process.
@@ -717,7 +954,13 @@ fx::Task Int3unirse::run() {
                 while (key(_enter)) co_await frame();
                 const std::string value = trim(typing);
                 if (editing == kEditNick) {
-                    if (!value.empty()) nick = config.nick = value;
+                    if (!value.empty() && value != nick) {
+                        // Kept now; back to the old one if the server says it is someone else's.
+                        before_claim = nick;
+                        nick = config.nick = value;
+                        claiming = value;
+                        fx::ranking::claim(server_of(config), value);
+                    }
                     write_config(config);
                 } else if (!value.empty()) {
                     config.ip = value;
@@ -726,6 +969,41 @@ fx::Task Int3unirse::run() {
                     fx::net::join(value, server_of(config), me(config));
                 }
                 editing = kNone;
+            }
+            co_await frame();
+            continue;
+        }
+
+        if (card != kCardNone) {
+            if (key(_esc)) {
+                while (key(_esc)) co_await frame();
+                card = kCardNone;
+                signal(card_back, s_kill);
+                card_back = 0;
+            } else if (key(_enter)) {
+                while (key(_enter)) co_await frame();
+                const int action = card;
+                card = kCardNone;
+                signal(card_back, s_kill);
+                card_back = 0;
+                if (action == kCardNick) {
+                    editing = kEditNick;
+                    typing = nick;
+                } else if (action == kCardWatch) {
+                    // Downloaded first (the engine says so meanwhile), then like a replay of rec/.
+                    fx::ranking::watch(server_of(config), card_replay,
+                                       "--online=" + itoa(kSeccionRanking) + "," + itoa(modo_ranking));
+                } else {
+                    // Once connected this machine starts the game over in place
+                    // and this screen is gone.
+                    config.nick = nick;
+                    write_config(config);
+                    if (action == kCardSpectate)  // watching it starts the run over, and then again to come back here
+                        fx::net::spectate(card_game.code, server_of(config), me(config), card_game.nick,
+                                          "--online=" + itoa(kSeccionPartidas));
+                    else
+                        fx::net::join(card_game.code, server_of(config), me(config), card_game.nick);
+                }
             }
             co_await frame();
             continue;
@@ -770,22 +1048,23 @@ fx::Task Int3unirse::run() {
         }
         if (key(_enter)) {
             while (key(_enter)) co_await frame();
+            // A player's card: theirs (from a game or a score), or this player's own.
+            const auto open_card = [&](int what, const std::string& who, const std::string& country) {
+                card = what;
+                card_nick = who;
+                card_country = country;
+                card_back = spawn<Grafico>(400, 300, 905, -2, 0, 0);  // over the sections' names
+                if (ops.op_sombras == 1) P(card_back).alpha = 180;
+                fx::ranking::ask_profile(server_of(config), who);
+            };
             if (row == 0) {
-                editing = kEditNick;
-                typing = nick;
+                open_card(kCardNick, nick, fx::net::own_country());
             } else if (row == ip_row) {
                 editing = kEditIp;
                 typing = config.ip;
             } else if (on_item && seccion == kSeccionPartidas) {
-                // Once connected this machine starts the game over in place
-                // and this screen is gone.
-                const fx::net::Game& game = games[item];
-                config.nick = nick;
-                write_config(config);
-                if (game.playing)  // watching it starts the run over, and then again to come back here
-                    fx::net::spectate(game.code, server_of(config), me(config), game.nick, "--online=" + itoa(kSeccionPartidas));
-                else
-                    fx::net::join(game.code, server_of(config), me(config), game.nick);
+                card_game = games[item];
+                open_card(card_game.playing ? kCardSpectate : kCardJoin, card_game.nick, card_game.country);
             } else if (on_item && seccion == kSeccionRepeticiones) {
                 // The run starts over to show it, and then again to come back here.
                 fx::replay::watch(replays[item].file, "--online=" + itoa(kSeccionRepeticiones));
@@ -794,9 +1073,8 @@ fx::Task Int3unirse::run() {
                 first = 0;
                 fx::ranking::refresh(server_of(config), modo_ranking);
             } else if (on_item && seccion == kSeccionRanking) {
-                // Downloaded first (the engine says so meanwhile), then like a replay of rec/.
-                fx::ranking::watch(server_of(config), scores[item].id,
-                                   "--online=" + itoa(kSeccionRanking) + "," + itoa(modo_ranking));
+                card_replay = scores[item].id;
+                open_card(kCardWatch, scores[item].nick, scores[item].country);
             }
         }
         co_await frame();

@@ -77,8 +77,8 @@ void save_colors16(bool on) { write_text(kVideo, std::string("colores16=") + (on
 void save_nick(const std::string& nick) {
     // The same layout the game writes (game/online.cpp write_config()).
     const std::string old = read_text(kOnline);
-    write_text(kOnline,
-               "apodo=" + nick + "\nip=" + value_of(old, "ip") + "\nservidor=" + value_of(old, "servidor") + "\n");
+    write_text(kOnline, "apodo=" + nick + "\nip=" + value_of(old, "ip") + "\nservidor=" + value_of(old, "servidor") +
+                            "\nclave=" + value_of(old, "clave") + "\npais=" + value_of(old, "pais") + "\n");
 }
 
 void save_version(const std::string& version) { write_text(kLauncher, "version=" + version + "\n"); }

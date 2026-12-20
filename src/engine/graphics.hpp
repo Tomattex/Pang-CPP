@@ -133,6 +133,9 @@ void upload_pixels(SDL_Texture* tex, const uint32_t* px, int w, int h);
 void set_true_color(bool on);
 bool true_color();
 
+// PNG/JPG bytes as a map, pixels as load_image() makes them; null if unreadable.
+std::unique_ptr<Map> image_from_memory(const uint8_t* data, size_t size);
+
 // --- Libraries (FPG files) -----------------------------------------------------
 
 class Library {

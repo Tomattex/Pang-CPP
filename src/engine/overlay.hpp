@@ -7,6 +7,10 @@
 #include <string>
 #include <vector>
 
+namespace fx {
+class Map;
+}
+
 namespace fx::overlay {
 
 // The game's look: its font (and the font whose palette that one uses) and a
@@ -31,6 +35,9 @@ void band(const std::string& text, float opacity = 1.0f);
 void corner(const std::string& text, uint32_t color);
 // Small text in the top left corner.
 void corner_left(const std::string& text, uint32_t color);
+// `map` with its top left corner at (x, y), `scale` times its size (nearest
+// pixel), in the game's coordinates.
+void image(Map& map, int x, int y, int scale = 1);
 
 // A whole page of its own, shown at once (the game is not drawn meanwhile).
 void page(const std::vector<std::string>& text);

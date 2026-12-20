@@ -37,6 +37,8 @@ inline int modo_ranking = 1;  // the Ranking section's mode (modo_juego: 1 locur
 // The run started with --online=<section> (back from watching a replay): the
 // title goes straight to the Online screen.
 inline uint8_t volver_online = 0;
+// A player's card is open on the Online screen (the sections' names hide).
+inline uint8_t tarjeta_online = 0;
 
 // Reads --online=<section>[,<ranking mode>] from the command line (Main).
 void lee_args_online();
