@@ -25,7 +25,7 @@ git clone https://github.com/cherryh4ck/Pang-CPP.git port
 | `src/fxi/` | Intérprete de Fénix 0.83/0.84 para las versiones anteriores (`.dcb`) |
 | `src/tools/fxview.cpp` | Visor de FPG y fuentes, y sandbox del runtime |
 | `src/tests/fxtest.cpp` | Tests de semántica del runtime (planificador, colisiones, strings) |
-| `third_party/` | `stb_image`, `stb_image_write`, `stb_vorbis` (dominio público) y `jar_xm` (WTFPL); SDL3 y libxmp-lite (MIT, música `.it`) se bajan al configurar |
+| `third_party/` | `stb_image`, `stb_image_write`, `stb_vorbis` (dominio público), `jar_xm` (WTFPL) y el `jconfig.h` de libjpeg; SDL3, libxmp-lite (MIT, música `.it`) y la libjpeg 6b del IJG (fondos JPG) se bajan al configurar |
 | `TRADUCCION.md` | Reglas para traducir procesos de Fénix a C++ |
 
 ## Compilar (Windows)
@@ -163,7 +163,8 @@ pixpang-fxi.exe "versiones\PiX Pang 1.6d\pixpang.dcb" [--window] [--colores16]
   sus capturas). Copiar un gráfico de 32 bits a un mapa de otra profundidad no hace nada, igual
   que allá. La pre-2.1 pide la profundidad por defecto, 16 bits, y va por el camino de Fénix.
   Logo, menú y pantallas de juego dan iguales a sus intérpretes originales, salvo los fondos JPG
-  (±1-2 niveles en algunos píxeles: otro decodificador) y unos píxeles casi negros del logo de
+  (±1-2 niveles en algunos píxeles con el decodificador de stb_image; con la libjpeg 6b que
+  usa ahora no se volvió a medir) y unos píxeles casi negros del logo de
   Fénix en la pre-2.1. Sin pantalla táctil (`mod_multi`) ni `exec()`.
 - **`save()` de una lista de cadenas**: Fénix 0.84 guarda solo la primera (medido con el
   ejecutable original: el `records.dat` de la 1.5, 11 puntajes y 11 nombres, ocupa 48 bytes); el
@@ -380,7 +381,19 @@ El port intenta comportarse exactamente como Fénix 0.84 (orden de ejecución de
 (rotaciones y escalas con sus redondeos), su lista de objetos (los empates de `z` quedan como
 en el original) y su redibujado por zonas (`restore_type`/`dump_type`). El botón Online del
 menú queda fuera de esa lista y de esas zonas, para que el resto se dibuje igual que en el
-original. Estas diferencias son deliberadas:
+original. Los fondos JPG se decodifican con la misma libjpeg 6b del IJG que traía el original
+(`jpeg.dll`, vía SDL_image 1.2), así que salen con los mismos píxeles.
+
+**Comprobado contra el ejecutable original** (2.0, con la opción de 16 bits): manejando el
+`pixpang.exe` original con mensajes de teclado y capturando su ventana cada 100 ms, cada captura
+es idéntica, píxel a píxel, a un cuadro del port (o a la mezcla de dos cuadros seguidos, cuando
+la captura agarra la ventana a mitad de actualizarse) en un nivel de aventura entero con el
+jugador quieto hasta que lo mata una bola, y en la entrada del primer jefe (el fantasma
+escalándose con transparencia). Solo se separan donde decide el azar (la altura del salto al
+morir, las bolas del jefe: la semilla del original sale de la hora) o el reloj real (el
+parpadeo de "READY", que sigue a `timer[]`).
+
+Estas diferencias son deliberadas:
 
 - **`--window`** gana sobre `opciones.dat`; en el original la opción guardada la pisaba.
 - **Textos en UTF-8**: `france.lng` y `portuguese.lng` están guardados en UTF-8 y el original
@@ -401,3 +414,7 @@ original. Estas diferencias son deliberadas:
 El runtime reproduce comportamiento de Fénix 0.84 (GPL v2 o posterior): la fuente de
 sistema (`src/engine/sysfont.inc`) y varios cálculos vienen de su código. El orden de
 `qsort` viene de Wine (LGPL). Si se publica el port, tiene que ir bajo GPL.
+
+Este programa se basa en parte en el trabajo del Independent JPEG Group (libjpeg 6b, para
+los fondos JPG). Las banderas de la pantalla Online son las de famfamfam (dominio público) y
+los nombres de los países, los de i18n-iso-countries (MIT).

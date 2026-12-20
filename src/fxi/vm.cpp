@@ -18,6 +18,7 @@
 #include "engine/font.hpp"
 #include "engine/graphics.hpp"
 #include "engine/input.hpp"
+#include "engine/journal.hpp"
 #include "engine/render.hpp"
 #include "engine/runtime.hpp"
 #include "engine/text.hpp"
@@ -1050,8 +1051,8 @@ Instance::Stop Instance::execute(int& percent) {
             case MN_FRAME:
                 // FXI_WATCH=PROCESS in the environment: where it is at each FRAME (debugging).
                 if (static const char* watch = SDL_getenv("FXI_WATCH"); watch && def->name == watch)
-                    std::fprintf(stderr, "%s %d: x=%d y=%d z=%d graph=%d file=%d size=%d flags=%d\n",
-                                 def->name.c_str(), id(), x, y, z, graph, file, size, flags);
+                    std::fprintf(stderr, "frame %d %s %d: x=%d y=%d z=%d graph=%d file=%d size=%d alpha=%d flags=%d\n",
+                                 fx::journal::frames(), def->name.c_str(), id(), x, y, z, graph, file, size, alpha, flags);
                 percent = st[--sp];
                 pc_ = pc + 1;
                 vm.sp = sp;

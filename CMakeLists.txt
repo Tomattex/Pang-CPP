@@ -64,10 +64,27 @@ FetchContent_Declare(libxmp_lite
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
 FetchContent_MakeAvailable(libxmp_lite)
 
+# JPEG pictures as the original decoded them: SDL_image 1.2 with the IJG's
+# libjpeg 6b (the jpeg.dll next to it). Its decoder, compiled here with a
+# jconfig.h of ours (third_party/ijg); src/engine/jpeg_decode.c uses it.
+FetchContent_Declare(ijg_jpeg
+    URL https://www.ijg.org/files/jpegsrc.v6b.tar.gz http://www.ijg.org/files/jpegsrc.v6b.tar.gz
+    URL_HASH SHA256=75c3ec241e9996504fe02a9ed4d12f16b74ade713972f3db9e65ce95cd27e35d
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(ijg_jpeg)
+set(IJG_SOURCES jcomapi jdapimin jdapistd jdcoefct jdcolor jddctmgr jdhuff jdinput jdmainct jdmarker jdmaster
+    jdmerge jdphuff jdpostct jdsample jerror jidctflt jidctfst jidctint jidctred jmemmgr jmemnobs jquant1 jquant2 jutils)
+list(TRANSFORM IJG_SOURCES PREPEND ${ijg_jpeg_SOURCE_DIR}/)
+list(TRANSFORM IJG_SOURCES APPEND .c)
+add_library(ijg_jpeg STATIC ${IJG_SOURCES})
+target_include_directories(ijg_jpeg PUBLIC ${CMAKE_SOURCE_DIR}/third_party/ijg ${ijg_jpeg_SOURCE_DIR})
+target_compile_options(ijg_jpeg PRIVATE $<IF:$<C_COMPILER_ID:MSVC>,/W0,-w>)
+
 # --- Fénix-compatible runtime ------------------------------------------------
 add_library(fxrt STATIC
     src/engine/stb_impl.cpp
     src/engine/codecs_impl.c
+    src/engine/jpeg_decode.c
     src/engine/audio.cpp
     src/engine/fileio.cpp
     src/engine/files.cpp
@@ -89,7 +106,7 @@ add_library(fxrt STATIC
 )
 target_include_directories(fxrt PUBLIC src)
 target_include_directories(fxrt SYSTEM PRIVATE third_party/stb third_party/jar_xm)
-target_link_libraries(fxrt PUBLIC SDL3::SDL3-static PRIVATE xmp_lite_static)
+target_link_libraries(fxrt PUBLIC SDL3::SDL3-static PRIVATE xmp_lite_static ijg_jpeg)
 if(WIN32)
     target_link_libraries(fxrt PUBLIC ws2_32 iphlpapi)
 endif()

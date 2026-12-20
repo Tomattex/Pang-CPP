@@ -3,10 +3,30 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 
 #include "engine/files.hpp"
 #include "stb_image.h"
+
+// engine/jpeg_decode.c
+extern "C" unsigned char* fx_jpeg_decode(const unsigned char* data, size_t size, int* width, int* height);
+
+namespace fx {
+namespace {
+
+// PNG/JPG bytes as 8-bit RGBA (std::free() it), null if unreadable. JPEGs go
+// through the IJG's libjpeg 6b, as the original's did (jpeg_decode.c); the
+// rest, and a JPEG that one does not take, through stb_image.
+unsigned char* decode_rgba(const uint8_t* data, size_t size, int& w, int& h) {
+    if (size > 2 && data[0] == 0xFF && data[1] == 0xD8)
+        if (unsigned char* px = fx_jpeg_decode(data, size, &w, &h)) return px;
+    int comp = 0;
+    return stbi_load_from_memory(data, static_cast<int>(size), &w, &h, &comp, 4);
+}
+
+}  // namespace
+}  // namespace fx
 
 namespace fx {
 
@@ -312,8 +332,8 @@ int Graphics::load_image(std::string_view fenix_path) {
         SDL_Log("load_image: no se pudo leer %s", path.string().c_str());
         return 0;
     }
-    int w = 0, h = 0, comp = 0;
-    stbi_uc* px = stbi_load_from_memory(data->data(), static_cast<int>(data->size()), &w, &h, &comp, 4);
+    int w = 0, h = 0;
+    unsigned char* px = decode_rgba(data->data(), data->size(), w, h);
     if (!px) {
         SDL_Log("load_image: %s: %s", path.string().c_str(), stbi_failure_reason());
         return 0;
@@ -329,7 +349,7 @@ int Graphics::load_image(std::string_view fenix_path) {
         for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
             out[i] = image_to_fenix_pixel(px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3]);
     }
-    stbi_image_free(px);
+    std::free(px);
     m->mark_dirty();
     const int code = add_map(std::move(m));
     image_codes_[key] = code;
@@ -339,13 +359,13 @@ int Graphics::load_image(std::string_view fenix_path) {
 int Graphics::new_map(int width, int height) { return add_map(std::make_unique<Map>(width, height)); }
 
 std::unique_ptr<Map> image_from_memory(const uint8_t* data, size_t size) {
-    int w = 0, h = 0, comp = 0;
-    stbi_uc* px = stbi_load_from_memory(data, static_cast<int>(size), &w, &h, &comp, 4);
+    int w = 0, h = 0;
+    unsigned char* px = decode_rgba(data, size, w, h);
     if (!px) return nullptr;
     auto m = std::make_unique<Map>(w, h);
     for (size_t i = 0, n = size_t(w) * h; i < n; ++i)
         m->pixels()[i] = image_to_fenix_pixel(px[i * 4], px[i * 4 + 1], px[i * 4 + 2], px[i * 4 + 3]);
-    stbi_image_free(px);
+    std::free(px);
     m->mark_dirty();
     return m;
 }
