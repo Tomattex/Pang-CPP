@@ -8,6 +8,7 @@
 #include <random>
 #include <vector>
 
+#include "engine/flags.hpp"
 #include "engine/graphics.hpp"
 #include "engine/journal.hpp"
 #include "engine/net.hpp"
@@ -393,41 +394,12 @@ constexpr int kOnlineButton = 50;
 // processes: this player's own country is this machine's, and what the game's
 // processes do has to be the same on every machine that runs the game.
 
-#include "game/banderas.inc"
-
-const Country* country_entry(const std::string& code) {
-    for (const Country& c : kCountries)
-        if (code == c.code) return &c;
-    return nullptr;
-}
-
-std::string country_name(const std::string& code) {
-    const Country* c = country_entry(code);
-    if (!c) return {};
-    const std::string lang = current_language();
-    for (size_t i = 0; i < std::size(kLanguages); ++i)
-        if (lang == kLanguages[i].name) return c->names[i];
-    return c->names[1];  // english
-}
+std::string country_name(const std::string& code) { return fx::flags::name(code, current_language()); }
 
 constexpr int kFlagScale = 2;  // drawn at twice their size, like the game's pixels
 constexpr int kFlagGap = 8;    // after a flag in a line
 
-// The flag of `code` (two letters), null if there is none.
-fx::Map* flag(const std::string& code) {
-    static std::unique_ptr<fx::Map> atlas = fx::image_from_memory(kFlagAtlas, sizeof kFlagAtlas);
-    static std::map<std::string, std::unique_ptr<fx::Map>> flags;
-    if (const auto it = flags.find(code); it != flags.end()) return it->second.get();
-    const Country* c = country_entry(code);
-    std::unique_ptr<fx::Map>& out = flags[code];
-    if (!c || c->flag < 0 || !atlas) return nullptr;
-    out = std::make_unique<fx::Map>(c->flag_width, kFlagHeight);
-    const int x0 = c->flag % kFlagColumns * kFlagWidth, y0 = c->flag / kFlagColumns * kFlagHeight;
-    for (int y = 0; y < kFlagHeight; ++y)
-        for (int x = 0; x < c->flag_width; ++x) out->set_pixel(x, y, atlas->pixel(x0 + x, y0 + y));
-    out->mark_dirty();
-    return out.get();
-}
+fx::Map* flag(const std::string& code) { return fx::flags::get(code); }
 
 int flag_width(const std::string& code) {
     const fx::Map* f = flag(code);
@@ -443,7 +415,7 @@ std::vector<ShownFlag> g_flags;
 int g_flags_frame = -10;
 
 void show_flag(const std::string& code, int x, int y_centre) {
-    if (flag(code)) g_flags.push_back({code, x, y_centre - kFlagHeight * kFlagScale / 2});
+    if (const fx::Map* f = flag(code)) g_flags.push_back({code, x, y_centre - f->height() * kFlagScale / 2});
 }
 
 void draw_flags() {

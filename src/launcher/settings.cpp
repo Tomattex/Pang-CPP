@@ -5,6 +5,10 @@
 
 #include "engine/fileio.hpp"
 
+#ifndef PIXPANG_DEFAULT_SERVER
+#define PIXPANG_DEFAULT_SERVER ""
+#endif
+
 namespace launcher {
 namespace {
 
@@ -61,6 +65,8 @@ Settings load_settings() {
     }
     s.colors16 = read_text(kVideo).find("colores16=1") != std::string::npos;
     s.nick = value_of(read_text(kOnline), "apodo");
+    s.server = value_of(read_text(kOnline), "servidor");
+    if (s.server.find_first_not_of(" \t") == std::string::npos) s.server = PIXPANG_DEFAULT_SERVER;
     s.version = value_of(read_text(kLauncher), "version");
     s.music = value_of(read_text(kLauncher), "musica") != "0";
     return s;
@@ -103,6 +109,7 @@ GameWords game_words(const std::string& language) {
         w.no = lines[34];
         w.full_screen = lines[62];
         w.music = lines[29];
+        w.modes[0] = lines[7], w.modes[1] = lines[8], w.modes[2] = lines[10];
     }
     return w;
 }

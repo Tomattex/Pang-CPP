@@ -103,9 +103,16 @@ add_library(fxrt STATIC
     src/engine/overlay.cpp
     src/engine/replay.cpp
     src/engine/ranking.cpp
+    src/engine/flags.cpp
 )
+# The countries' flags (tools/make_flags.py) go into the programs as bytes:
+# engine/banderas.inc includes banderas_png.inc.
+file(READ ${CMAKE_SOURCE_DIR}/src/engine/banderas.png FLAGS_HEX HEX)
+string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," FLAGS_HEX "${FLAGS_HEX}")
+file(CONFIGURE OUTPUT ${CMAKE_BINARY_DIR}/generated/banderas_png.inc CONTENT "${FLAGS_HEX}\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS src/engine/banderas.png)
 target_include_directories(fxrt PUBLIC src)
-target_include_directories(fxrt SYSTEM PRIVATE third_party/stb third_party/jar_xm)
+target_include_directories(fxrt SYSTEM PRIVATE third_party/stb third_party/jar_xm ${CMAKE_BINARY_DIR}/generated)
 target_link_libraries(fxrt PUBLIC SDL3::SDL3-static PRIVATE xmp_lite_static ijg_jpeg)
 if(WIN32)
     target_link_libraries(fxrt PUBLIC ws2_32 iphlpapi)
@@ -146,6 +153,7 @@ add_subdirectory(src/game)
 # What a player opens: starts the game and changes a few settings.
 add_executable(pixpang-launcher WIN32 src/launcher/launcher.cpp src/launcher/settings.cpp)
 target_link_libraries(pixpang-launcher PRIVATE fxrt)
+set_source_files_properties(src/launcher/settings.cpp PROPERTIES COMPILE_DEFINITIONS "PIXPANG_DEFAULT_SERVER=\"${PIXPANG_DEFAULT_SERVER}\"")
 if(WIN32)
     target_sources(pixpang-launcher PRIVATE src/launcher/launcher.rc)
 endif()

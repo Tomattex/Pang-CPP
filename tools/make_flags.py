@@ -1,6 +1,6 @@
-"""Makes src/game/banderas.png and banderas.inc: the countries' flags and
-names the Online screen shows (game/online.cpp). The PNG goes into the program
-as bytes at build time (src/game/CMakeLists.txt).
+"""Makes src/engine/banderas.png and banderas.inc: the countries' flags and
+names the Online screen and the launcher show (engine/flags.cpp). The PNG goes into the programs
+as bytes at build time (CMakeLists.txt).
 
     python tools/make_flags.py <flag png folder> <names folder>
 
@@ -118,4 +118,4 @@ def main(flags_dir, names_dir, out_dir):
 
 if __name__ == '__main__':
     here = os.path.dirname(os.path.abspath(__file__))
-    main(sys.argv[1], sys.argv[2], os.path.join(here, '..', 'src', 'game'))
+    main(sys.argv[1], sys.argv[2], os.path.join(here, '..', 'src', 'engine'))

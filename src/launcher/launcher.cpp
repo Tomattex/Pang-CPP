@@ -15,12 +15,17 @@
 #include <algorithm>
 #include <cstdio>
 #include <filesystem>
+#include <cstdlib>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "engine/fenix.hpp"
+#include "engine/flags.hpp"
+#include "engine/net.hpp"
+#include "engine/ranking.hpp"
 #include "launcher/settings.hpp"
 
 using namespace fx;
@@ -37,16 +42,17 @@ struct Words {
     const char* colors16;  // as on the game's options screen (game/video.cpp)
     const char* version;
     const char* missing;   // %s: the game's file
+    const char* games;     // the glance at the server: %s games to join, %s being played
 };
 
 const Words kWords[] = {
-    {"espanol", "Apodo: ", "Colores de 16 bits", "Versión", "No se encontró %s"},
-    {"english", "Nickname: ", "16-bit colours", "Version", "%s was not found"},
-    {"catala", "Àlies: ", "Colors de 16 bits", "Versió", "No s'ha trobat %s"},
-    {"galego", "Alcume: ", "Cores de 16 bits", "Versión", "Non se atopou %s"},
-    {"portuguese", "Apelido: ", "Cores de 16 bits", "Versão", "%s não foi encontrado"},
-    {"italiano", "Soprannome: ", "Colori a 16 bit", "Versione", "%s non trovato"},
-    {"france", "Pseudo : ", "Couleurs 16 bits", "Version", "%s introuvable"},
+    {"espanol", "Apodo: ", "Colores de 16 bits", "Versión", "No se encontró %s", "Online: %s para unirse, %s en juego"},
+    {"english", "Nickname: ", "16-bit colours", "Version", "%s was not found", "Online: %s to join, %s being played"},
+    {"catala", "Àlies: ", "Colors de 16 bits", "Versió", "No s'ha trobat %s", "En línia: %s per unir-s'hi, %s en joc"},
+    {"galego", "Alcume: ", "Cores de 16 bits", "Versión", "Non se atopou %s", "En liña: %s para unirse, %s en xogo"},
+    {"portuguese", "Apelido: ", "Cores de 16 bits", "Versão", "%s não foi encontrado", "Online: %s para entrar, %s em jogo"},
+    {"italiano", "Soprannome: ", "Colori a 16 bit", "Versione", "%s non trovato", "Online: %s in attesa, %s in corso"},
+    {"france", "Pseudo : ", "Couleurs 16 bits", "Version", "%s introuvable", "En ligne : %s à rejoindre, %s en cours"},
 };
 
 // The game's language; before the game ever chose one, the system's.
@@ -65,9 +71,9 @@ const Words& words_for(const std::string& language) {
     return kWords[1];
 }
 
-std::string fill_in(const char* pattern, const std::string& value) {
+std::string fill_in(const char* pattern, const std::string& value, const std::string& second = {}) {
     char out[256];
-    std::snprintf(out, sizeof out, pattern, value.c_str());
+    std::snprintf(out, sizeof out, pattern, value.c_str(), second.c_str());
     return out;
 }
 
@@ -82,6 +88,7 @@ constexpr int kPhotoAlpha = 128;  // the photo over black: half as bright, so th
 constexpr size_t kNickChars = 16;  // as on the game's Online screen
 
 int fnt1 = 0;                            // textos.fnt, the game's fnt1
+int fnt3 = 0;                            // textos2.fnt, the small one of the game's scores
 int s_hover = 0, s_click = 0, s_pop = 0;  // the game's s9, s7 and s2
 int logo = 0, pixjuegos = 0;
 const Words* words = &kWords[0];
@@ -90,7 +97,8 @@ launcher::GameWords game_words;
 
 // What the pointer does is worked out by the processes that come first in a
 // frame (the pointer, then the panels), for the balls that come after them.
-bool clicked = false;    // left button or Enter, this frame only
+bool clicked = false;    // left button, Enter or the gamepad's A, this frame only
+bool pad_down = false;   // the gamepad's A or Start held (Pad)
 bool over_menu = false;  // on a panel, a row or a link: a click there is not for a ball
 bool editing = false;    // typing the nickname: the keys go there
 std::string typing;
@@ -461,7 +469,7 @@ struct Pointer : Process {
         alpha = 0;
         z = -512;
         for (;;) {
-            const bool down = mouse.left || (!editing && key(_enter));
+            const bool down = mouse.left || (!editing && (key(_enter) || pad_down));
             clicked = down && !held;
             held = down;
             if (!editing) {
@@ -698,6 +706,176 @@ struct Graphic : Process {
     }
 };
 
+// The gamepad (any SDL knows the buttons of): the D-pad or the left stick jumps
+// between the panels, the rows and the links, taking the pointer there, so
+// the rest works as with the mouse; A or Start clicks, B leaves the nickname
+// being typed. It goes before the pointer in each frame.
+struct Pad : Process {
+    SDL_Gamepad* pad = nullptr;
+    int item = -1;            // the one it is on (items()), -1 until it moves
+    int held = 0, wait = 0;   // a direction kept: it repeats
+    bool was_b = false;
+
+    // Where the pointer goes for each: the panels, the rows, the links. The
+    // panels and the PiXJuegos logo look for the pointer's probe (5 px left
+    // and 15 px up of it), the rows for the pointer itself.
+    struct Item {
+        int x, y, line;  // `line`: up and down go to another one
+    };
+    static std::vector<Item> items() {
+        std::vector<Item> out = {{155 + 5, kPanelY + 15, 0}, {400 + 5, kPanelY + 15, 0}, {645 + 5, kPanelY + 15, 0}};
+        int line = 1;
+        for (const Row& r : rows) {
+            if (r.y >= 520) continue;
+            out.push_back({r.x0 - 10, r.y, line++});
+        }
+        for (const Row& r : rows)
+            if (r.y >= 520) out.push_back({r.x0 - 10, r.y, line});
+        out.push_back({548 + 5, 558 + 15, line});
+        return out;
+    }
+
+    void move(int dx, int dy) {
+        const std::vector<Item> all = items();
+        if (item < 0 || item >= static_cast<int>(all.size())) {
+            item = 0;
+        } else if (dy) {
+            // The nearest one on the next line up or down.
+            const int want = all[item].line + dy;
+            int best = -1;
+            for (int i = 0; i < static_cast<int>(all.size()); ++i)
+                if (all[i].line == want && (best < 0 || std::abs(all[i].x - all[item].x) < std::abs(all[best].x - all[item].x)))
+                    best = i;
+            if (best >= 0) item = best;
+        } else if (dx) {
+            const int next = item + dx;
+            if (next >= 0 && next < static_cast<int>(all.size()) && all[next].line == all[item].line) item = next;
+        }
+        mouse.x = all[item].x, mouse.y = all[item].y;
+    }
+
+    Task run() override {
+        for (;;) {
+            if (pad && !SDL_GamepadConnected(pad)) SDL_CloseGamepad(pad), pad = nullptr;
+            if (!pad) {
+                int count = 0;
+                if (SDL_JoystickID* ids = SDL_GetGamepads(&count)) {
+                    if (count > 0) pad = SDL_OpenGamepad(ids[0]);
+                    SDL_free(ids);
+                }
+            }
+            pad_down = false;
+            if (pad) {
+                constexpr int kDead = 16000;
+                const int sx = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTX), sy = SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFTY);
+                const int dx = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT) || sx < -kDead   ? -1
+                             : SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT) || sx > kDead ? 1 : 0;
+                const int dy = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP) || sy < -kDead    ? -1
+                             : SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN) || sy > kDead ? 1 : 0;
+                const int dir = dy ? 2 + dy : dx ? 6 + dx : 0;  // one direction at a time, up and down first
+                if (dir && !editing) {
+                    // At once, then again after a moment, then steadily.
+                    if (dir != held) held = dir, wait = 0, move(dy ? 0 : dx, dy);
+                    else if (++wait >= 24 && wait % 8 == 0) move(dy ? 0 : dx, dy);
+                } else {
+                    held = 0;
+                }
+                pad_down = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH) ||
+                           SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START);
+                const bool b = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST);
+                if (b && !was_b && editing) stop_editing(false);
+                was_b = b;
+            }
+            co_await frame();
+        }
+    }
+};
+
+// --- A glance at the game server ----------------------------------------------------------
+// Under the online panel, a line at a time: the games open and being played
+// right now, then who is first in each ranked mode, with their flag. It asks
+// the server again every half minute; while the server does not answer,
+// nothing shows.
+
+struct GlanceLine {
+    std::string before, country, after;  // text, a flag, text
+};
+std::vector<GlanceLine> glance;
+
+// A flag as a graphic of file 0 (once per country).
+int flag_graph(const std::string& country) {
+    static std::map<std::string, int> graphs;
+    if (const auto it = graphs.find(country); it != graphs.end()) return it->second;
+    int& graph = graphs[country];
+    if (const Map* f = flags::get(country)) {
+        auto copy = std::make_unique<Map>(f->width(), f->height());
+        for (int y = 0; y < f->height(); ++y)
+            for (int x = 0; x < f->width(); ++x) copy->set_pixel(x, y, f->pixel(x, y));
+        copy->mark_dirty();
+        graph = graphics().add_map(std::move(copy));
+    }
+    return graph;
+}
+
+struct Glance : Process {
+    Task run() override {
+        constexpr int kLineY = 272;  // between the panels and the rows
+        constexpr int kEvery = 30 * 60, kShowFor = 4 * 60, kGap = 6;
+        int texts[2] = {0, 0};
+        int shown = 0, ask_at = 0, step = 0;
+        std::vector<GlanceLine> found;  // the round of answers on its way
+        const int flag = spawn<Graphic>(0, kLineY, 0, -3);
+        for (int t = 0;; ++t) {
+            // The questions, one after the other: the games, then each mode's ranking.
+            if (t >= ask_at && step == 0) {
+                found.clear();
+                net::refresh_games(settings.server);
+                step = 1;
+            }
+            if (step == 1 && net::games_status() != net::ListStatus::Loading && net::games_status() != net::ListStatus::Idle) {
+                if (net::games_status() == net::ListStatus::Ready) {
+                    int open = 0, playing = 0;
+                    for (const net::Game& g : net::games()) (g.playing ? playing : open)++;
+                    found.push_back({fill_in(words->games, itoa(open), itoa(playing)), {}, {}});
+                    step = 2;
+                    ranking::refresh(settings.server, 1);
+                } else {
+                    step = 5;  // no server: nothing to show
+                }
+            }
+            if (step >= 2 && step <= 4 && ranking::mode() == step - 1 && ranking::status() != ranking::Status::Idle) {
+                const auto& top = ranking::entries();
+                if (ranking::status() == ranking::Status::Ready && !top.empty())
+                    found.push_back({game_words.modes[step - 2] + ":  ", top[0].country, top[0].nick + "  " + itoa(top[0].points)});
+                if (++step <= 4) ranking::refresh(settings.server, step - 1);
+            }
+            if (step == 5) {
+                glance = found;
+                step = 0, ask_at = t + kEvery;
+                shown = 0;
+            }
+
+            // The line shown now, centred under the online panel.
+            for (int& id : texts)
+                if (id) delete_text(id), id = 0;
+            Process* fp = find(flag);
+            if (fp) fp->graph = 0;
+            if (!glance.empty()) {
+                const GlanceLine& l = glance[static_cast<size_t>(t / kShowFor + shown) % glance.size()];
+                const int fg = l.country.empty() ? 0 : flag_graph(l.country);
+                const int fw = fg ? graphic_info(0, fg, g_wide) + 2 * kGap : 0;
+                const int wb = text_width(fnt3, l.before), wa = text_width(fnt3, l.after);
+                const int x0 = 400 - (wb + fw + wa) / 2;
+                texts[0] = write(fnt3, x0, kLineY, 3, l.before);
+                if (fg && fp) fp->graph = fg, fp->x = x0 + wb + fw / 2;
+                if (!l.after.empty()) texts[1] = write(fnt3, x0 + wb + fw, kLineY, 3, l.after);
+            }
+            co_await frame();
+        }
+    }
+};
+
+
 // The PiXJuegos logo in the stone bar: a link to their website.
 struct PixJuegos : Process {
     Task run() override {
@@ -733,6 +911,7 @@ void boot() {
     // creditos.fnt first: its palette colours the other fonts, as in the game.
     load_fnt("fnt/creditos.fnt");
     fnt1 = load_fnt("fnt/textos.fnt");
+    fnt3 = load_fnt("fnt/textos2.fnt");
     s_hover = load_wav("wav/s009.wav");
     s_click = load_wav("wav/s007.wav");
     s_pop = load_wav("wav/s002.wav");
@@ -753,6 +932,7 @@ void boot() {
     xput(0, 2, 400, 300, 0, 100, 0, 0);
     xput(0, 7, 400, 559, 0, 100, 0, 0);
 
+    spawn<Pad>();  // before the pointer: it can click in the same frame
     spawn<Pointer>();
     spawn<Graphic>(400, 70, logo, -2);
     spawn<Graphic>(50, 550, 921, -3);
@@ -789,6 +969,7 @@ void boot() {
     write(fnt1, 255, 558, 4, "pix.toms3.cc");
     rows.push_back({151, 558, 359, [] { SDL_OpenURL("https://pix.toms3.cc"); }});
     spawn<Rows>();
+    spawn<Glance>();
 }
 
 }  // namespace

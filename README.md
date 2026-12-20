@@ -113,6 +113,14 @@ runtime, así que se dibuja igual que el juego, con el puntero y los sonidos del
   1.6; la de BennuGD, Super Pang...; a la 1.5 le falta la suya y suena la de la 2.0), y cambia
   con la versión. La fila **Música** la apaga (`musica=` en `launcher.cfg`). El launcher suena
   más bajo que el juego: los efectos al 40 % y la música al 45 %.
+- **Vistazo online**: debajo del panel online, una línea que va cambiando: cuántas partidas hay
+  para unirse y cuántas en juego, y quién va primero en el ranking de cada modo, con su bandera.
+  Le pregunta al servidor de partidas (`servidor=` de `online.cfg`, o el de siempre) cada medio
+  minuto; si no contesta, no se muestra nada.
+- **Joystick**: con cualquier gamepad que SDL conozca, la cruceta o el stick izquierdo saltan
+  entre los paneles, las filas y los enlaces (el puntero va ahí), A o Start eligen y B cancela
+  el apodo que se está escribiendo (para escribirlo hace falta el teclado). El teclado y el mouse
+  siguen igual.
 - **Barra de piedra**: enlaces a pix.toms3.cc y a PiXJuegos.
 
 ## Otras versiones (agregado del port)

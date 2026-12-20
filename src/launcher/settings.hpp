@@ -17,6 +17,7 @@ struct Settings {
     bool full_screen = true;  // ventana == 0, the original's default
     bool colors16 = false;
     std::string nick;
+    std::string server;  // online.cfg's servidor=, or the one the game was built with
     std::string language;  // lng file name ("espanol"), "" when the game never chose one
     bool has_options = false;  // opciones.dat exists
     std::string version;  // the folder name in versiones/, "" for the port's 2.0
@@ -37,6 +38,8 @@ void save_launcher(const std::string& version, bool music);  // launcher.cfg
 // Lee_cadenas reads them).
 struct GameWords {
     std::string full_screen = "Full screen", music = "Music", yes = "Yes", no = "No";
+    // The ranked modes, as the game names them (lines 8, 9 and 11): locura, aventura, safari.
+    std::string modes[3] = {"Panic mode", "Tour mode", "Safari mode"};
 };
 GameWords game_words(const std::string& language);
 
