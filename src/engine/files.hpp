@@ -30,6 +30,7 @@ fs::path resolve(std::string_view fenix_path);
 bool file_exists(std::string_view fenix_path);
 
 std::optional<std::vector<uint8_t>> read_file(const fs::path& path);
+std::optional<std::vector<uint8_t>> read_disk_file(const fs::path& path);  // never the saved data in use
 bool write_file(const fs::path& path, const void* data, size_t size);
 
 // Reads a file that may be gzip-compressed (Fénix FPG/FNT/MAP files often are).

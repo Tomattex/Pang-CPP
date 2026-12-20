@@ -119,6 +119,10 @@ std::optional<std::vector<uint8_t>> read_file(const fs::path& path) {
         if (it == g_saved.files.end()) return std::nullopt;
         return it->second;
     }
+    return read_disk_file(path);
+}
+
+std::optional<std::vector<uint8_t>> read_disk_file(const fs::path& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in) return std::nullopt;
     in.seekg(0, std::ios::end);
@@ -168,16 +172,19 @@ std::optional<std::vector<uint8_t>> read_maybe_gzip(const fs::path& path) {
 // --- Online play -------------------------------------------------------------------------
 
 std::vector<SavedFile> collect_saved_data() {
+    // From disk even while another run's saved data is in use: after watching
+    // a replay, this machine's own run must not start with the replay's saves
+    // (and then write them over its own).
     std::vector<SavedFile> out;
     std::error_code ec;
     for (std::string_view name : kSavedFiles)
-        if (auto data = read_file(g_data_dir / name)) out.push_back({std::string(name), std::move(*data)});
+        if (auto data = read_disk_file(g_data_dir / name)) out.push_back({std::string(name), std::move(*data)});
     for (std::string_view dir : kSavedDirs) {
         const fs::path root = g_data_dir / dir;
         if (!fs::is_directory(root, ec)) continue;
         for (const auto& e : fs::recursive_directory_iterator(root, ec)) {
             if (!e.is_regular_file(ec)) continue;
-            if (auto data = read_file(e.path())) out.push_back({relative_key(e.path()), std::move(*data)});
+            if (auto data = read_disk_file(e.path())) out.push_back({relative_key(e.path()), std::move(*data)});
         }
     }
     std::sort(out.begin(), out.end(), [](const SavedFile& a, const SavedFile& b) { return a.path < b.path; });

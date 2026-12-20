@@ -541,6 +541,8 @@ void partida_empieza() {
     fx::replay::Info info;
     info.mode = modo_juego;
     info.players = players;
+    info.points[0] = p1_puntos;  // a saved game's, or none
+    info.points[1] = p2_puntos;
     if (fx::net::active()) {
         info.names[0] = fx::net::player_name(0);
         info.names[1] = fx::net::player_name(1);
@@ -623,6 +625,8 @@ fx::Task Int3unirse::run() {
     for (;;) {
         seccion_online = seccion;  // the section names follow it, and a replay comes back to it
         if (seccion == kSeccionPartidas && frames++ % 300 == 0) fx::net::refresh_games(server_of(config));  // every 5 s
+        // The ranking too: a list that did not come is asked for again.
+        if (seccion == kSeccionRanking && frames++ % 300 == 0) fx::ranking::refresh(server_of(config), modo_ranking);
 
         // The section's rows: `head` fixed ones (the ranking's mode), then a
         // list that scrolls, then the address to join (Partidas).

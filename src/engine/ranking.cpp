@@ -244,7 +244,9 @@ void draw() {
 void refresh(const std::string& server, int mode) {
     // Nothing the game sees changes here (it is in the middle of a frame):
     // poll() makes the changes at the start of the next one.
-    if (busy() || g_list) return;
+    if (busy() || (g_list && g_list->mode == mode)) return;
+    // Another mode's list on its way is no longer wanted: the screen waits for
+    // this one (it shows a list only when its mode is the one chosen).
     g_list = std::make_unique<ListRequest>(server, "PXSERVER 1 RANKING\t" + std::to_string(mode), kListMs);
     g_list->mode = mode;
     if (g_list->link.handle() == sock::kInvalid) {

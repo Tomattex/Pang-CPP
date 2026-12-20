@@ -251,6 +251,10 @@ void game_started(const Info& info) {
 
 void game_ended(int points0, int points1, int level, const std::string& server, int ranked_player) {
     if (busy() || !g_game) return;
+    if (points0 == g_game->info.points[0] && points1 == g_game->info.points[1]) {
+        g_game.reset();  // nothing was played: the same score would go in again
+        return;
+    }
     Question q;
     q.journal = journal::snapshot();
     q.start = g_game->start;

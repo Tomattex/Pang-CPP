@@ -38,12 +38,14 @@ struct Info {
 // While the run is a replay, or catching up with an online host, these do
 // nothing: the calls come from someone else's past.
 
-// A game starts (`info`: what is played and by whom). Until it ends, further
-// calls do nothing, so it can be called on every level.
+// A game starts (`info`: what is played and by whom, and in `points` what it
+// starts with: a saved game's). Until it ends, further calls do nothing, so it
+// can be called on every level.
 void game_started(const Info& info);
 // The game that started is over: asks whether to keep it. With a
 // `ranked_player` (0 or 1, -1 none) it also goes to the online ranking of
-// `server` (engine/ranking.hpp), for that player's points.
+// `server` (engine/ranking.hpp), for that player's points. A game that
+// added no points (a saved game opened and left) is neither.
 void game_ended(int points0, int points1, int level, const std::string& server = {}, int ranked_player = -1);
 
 // The replays in rec/, newest first. Read at the start of the next frame;

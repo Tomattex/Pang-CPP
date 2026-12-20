@@ -406,6 +406,7 @@ fx::Task Int3_volver1::run() {
     spawn<Int3_cuadro2>();
     spawn<Int3_cuadro3>();
     spawn<Int3_cuadro4>();
+    if (!fx::net::active()) spawn<Int3_cuadroonline>();  // (online) back in the main menu, as int3titulo puts it
 }
 
 fx::Task Int3_cuadro2::run() {  // Opciones
