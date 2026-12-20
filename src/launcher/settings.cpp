@@ -62,6 +62,7 @@ Settings load_settings() {
     s.colors16 = read_text(kVideo).find("colores16=1") != std::string::npos;
     s.nick = value_of(read_text(kOnline), "apodo");
     s.version = value_of(read_text(kLauncher), "version");
+    s.music = value_of(read_text(kLauncher), "musica") != "0";
     return s;
 }
 
@@ -81,7 +82,9 @@ void save_nick(const std::string& nick) {
                             "\nclave=" + value_of(old, "clave") + "\npais=" + value_of(old, "pais") + "\n");
 }
 
-void save_version(const std::string& version) { write_text(kLauncher, "version=" + version + "\n"); }
+void save_launcher(const std::string& version, bool music) {
+    write_text(kLauncher, "version=" + version + "\nmusica=" + (music ? "1" : "0") + "\n");
+}
 
 GameWords game_words(const std::string& language) {
     GameWords w;
@@ -99,6 +102,7 @@ GameWords game_words(const std::string& language) {
         w.yes = lines[33];
         w.no = lines[34];
         w.full_screen = lines[62];
+        w.music = lines[29];
     }
     return w;
 }

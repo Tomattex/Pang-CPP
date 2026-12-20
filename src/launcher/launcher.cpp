@@ -75,7 +75,7 @@ std::string fill_in(const char* pattern, const std::string& value) {
 
 constexpr int kPanelSize = 60;  // the menu's panels, smaller: three fit in a row
 constexpr int kPanelY = 200;
-constexpr int kRowsY = 300, kRowStep = 40;  // the settings, like the options screen's rows
+constexpr int kRowsY = 300, kRowStep = 36;  // the settings, like the options screen's rows
 constexpr int kRowsLeft = 170, kRowsRight = 630;
 constexpr int kFloor = 500;  // where the balls bounce, as in a level
 constexpr int kPhotoAlpha = 128;  // the photo over black: half as bright, so the menu stands out
@@ -195,10 +195,65 @@ void find_versions() {
 
 bool port_chosen() { return versions.empty() || versions[chosen].dcb.empty(); }
 
+// --- Music --------------------------------------------------------------------------------
+// The chosen version's own menu music, as its menu plays it (which song each
+// one loads there, seen with FXI_TRACE). Its sound effects and its music play
+// softer than in the game: the launcher is only the way in.
+
+constexpr float kEffectsGain = 0.4f, kMusicGain = 0.45f;
+
+struct MenuSong {
+    const char* folder;  // in versiones/
+    const char* song;    // in it
+};
+constexpr MenuSong kMenuSongs[] = {
+    {"PiX Pang 1.0", "ogg/titulo.ogg"},
+    {"PiX Pang 1.6b (2021)", "cd-ogg/6.ogg"},
+    {"PiX Pang 1.6c", "cd-ogg/6.ogg"},
+    {"PiX Pang 1.6c (16-01-2006)", "cd-ogg/5.ogg"},
+    {"PiX Pang 1.6d", "cd-ogg/23.ogg"},
+    {"PiX Pang 1.6d (2021)", "cd-ogg/23.ogg"},
+    {"PiX Pang 2.1 (BennuGD)", "ogg/4.ogg"},
+    {"PiX Pang 2.1 (Fénix)", "cd-ogg/menu.ogg"},
+    {"PiX Pang Demo 0.6", "ogg/titulo.ogg"},
+    {"PiX Pang Demo 0.6 (Safari)", "ogg/tema2.ogg"},
+    {"PiX Pang pre-2.1", "cd-ogg/menu.ogg"},
+    {"PiX Super Pang 2.0", "cd-ogg/16.ogg"},
+};
+constexpr const char* kPortSong = "cd-ogg/menu.ogg";  // 2.0's (Musica(5)); also for 1.5, whose 8.ogg is missing
+
+int song = -1;
+std::string song_path;
+
+void play_music() {
+    std::string path = kPortSong;
+    if (!port_chosen())
+        for (const MenuSong& m : kMenuSongs)
+            if (versions[chosen].folder == m.folder && file_exists("versiones/" + std::string(m.folder) + "/" + m.song))
+                path = "versiones/" + std::string(m.folder) + "/" + m.song;
+    if (!settings.music) {
+        if (is_playing_song()) fade_music_off(400);
+        song_path.clear();
+        return;
+    }
+    if (path == song_path && is_playing_song()) return;  // the same song goes on
+    if (song >= 0) unload_song(song);
+    song = load_song(path);
+    song_path = path;
+    if (song >= 0) play_song(song, -1);
+}
+
 void next_version() {
     chosen = (chosen + 1) % versions.size();
     settings.version = versions[chosen].folder;
-    launcher::save_version(settings.version);
+    launcher::save_launcher(settings.version, settings.music);
+    play_music();
+}
+
+void toggle_music() {
+    settings.music = !settings.music;
+    launcher::save_launcher(settings.version, settings.music);
+    play_music();
 }
 
 // Where the game starts: the menus, or a section of its Online screen
@@ -686,6 +741,8 @@ void boot() {
     set_title("PiX Pang");
     set_icon(0, 921);
     set_fps(60, 9);  // the game's: its balls and panels move per frame (Fénix's default is 25)
+    audio::set_gains(kEffectsGain, kMusicGain);
+    play_music();
 
     // A level in progress: one of the game's photos in the wooden frame, and
     // the stone bar with Pix and Pux, where the game has them (Fondos_panic,
@@ -719,11 +776,14 @@ void boot() {
     rows.push_back({kRowsLeft, kRowsY, kRowsRight, start_editing});
     rows.push_back({kRowsLeft, kRowsY + kRowStep, kRowsRight, toggle_full_screen});
     rows.push_back({kRowsLeft, kRowsY + 2 * kRowStep, kRowsRight, toggle_colors16});
+    write(fnt1, kRowsLeft, kRowsY + 3 * kRowStep, 3, game_words.music);
+    write_value(fnt1, kRowsRight, kRowsY + 3 * kRowStep, 5, yes_no(settings.music));
+    rows.push_back({kRowsLeft, kRowsY + 3 * kRowStep, kRowsRight, toggle_music});
     // Which PiX Pang: a click goes on to the next one.
-    write(fnt1, kRowsLeft, kRowsY + 3 * kRowStep, 3, words->version);
-    write_value(fnt1, kRowsRight, kRowsY + 3 * kRowStep, 5, [] { return versions[chosen].shown; });
-    if (versions.size() > 1) rows.push_back({kRowsLeft, kRowsY + 3 * kRowStep, kRowsRight, next_version});
-    write_value(fnt1, 400, kRowsY + 4 * kRowStep + 5, 4, [] { return message_frames > 0 ? message : std::string(); });
+    write(fnt1, kRowsLeft, kRowsY + 4 * kRowStep, 3, words->version);
+    write_value(fnt1, kRowsRight, kRowsY + 4 * kRowStep, 5, [] { return versions[chosen].shown; });
+    if (versions.size() > 1) rows.push_back({kRowsLeft, kRowsY + 4 * kRowStep, kRowsRight, next_version});
+    write_value(fnt1, 400, kRowsY + 5 * kRowStep + 5, 4, [] { return message_frames > 0 ? message : std::string(); });
 
     // The stone bar: the links.
     write(fnt1, 255, 558, 4, "pix.toms3.cc");

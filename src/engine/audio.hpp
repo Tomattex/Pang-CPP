@@ -32,6 +32,9 @@ void reset();
 // While silent nothing is heard; the music asked for meanwhile starts when it
 // ends. Used while a joining machine catches up with the game.
 void set_silent(bool on);
+// How loud the sound effects and the music play (1: as loaded). The game
+// leaves them as they are; the launcher turns them down.
+void set_gains(float effects, float music);
 }  // namespace audio
 
 }  // namespace fx

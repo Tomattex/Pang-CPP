@@ -5,7 +5,8 @@
 //                 op_lang, the language the game was set to
 //   video.cfg     the port's display settings: colores16=
 //   online.cfg    the port's online settings: apodo= (ip= and servidor= kept)
-//   launcher.cfg  the launcher's own: version= (the one chosen last)
+//   launcher.cfg  the launcher's own: version= (the one chosen last) and
+//                 musica= (0: no menu music in the launcher)
 // opciones.dat is only edited, never created: without it the game starts with
 // its first-time tutorial, and the launcher must not skip that.
 #include <string>
@@ -19,6 +20,7 @@ struct Settings {
     std::string language;  // lng file name ("espanol"), "" when the game never chose one
     bool has_options = false;  // opciones.dat exists
     std::string version;  // the folder name in versiones/, "" for the port's 2.0
+    bool music = true;    // the chosen version's menu music plays in the launcher
 };
 
 Settings load_settings();
@@ -28,12 +30,13 @@ Settings load_settings();
 void save_full_screen(bool on);
 void save_colors16(bool on);
 void save_nick(const std::string& nick);
-void save_version(const std::string& version);
+void save_launcher(const std::string& version, bool music);  // launcher.cfg
 
 // The game's own words for its options screen, from the language's lng file:
-// "Pantalla completa", "Sí", "No" (lines 63, 34 and 35, as Lee_cadenas reads them).
+// "Pantalla completa", "Música", "Sí", "No" (lines 63, 30, 34 and 35, as
+// Lee_cadenas reads them).
 struct GameWords {
-    std::string full_screen = "Full screen", yes = "Yes", no = "No";
+    std::string full_screen = "Full screen", music = "Music", yes = "Yes", no = "No";
 };
 GameWords game_words(const std::string& language);
 

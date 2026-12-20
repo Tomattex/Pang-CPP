@@ -490,5 +490,11 @@ void set_silent(bool on) {
     if (!on && was.on && was.song >= 0) play_song(was.song, was.loops);
 }
 
+void set_gains(float effects, float music) {
+    for (Channel& ch : g_channels)
+        if (ch.stream) SDL_SetAudioStreamGain(ch.stream, effects);
+    if (g_music.stream) SDL_SetAudioStreamGain(g_music.stream, music);
+}
+
 }  // namespace audio
 }  // namespace fx

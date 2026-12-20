@@ -108,6 +108,11 @@ runtime, así que se dibuja igual que el juego, con el puntero y los sonidos del
   `versiones/` (ver abajo); un clic pasa a la siguiente y queda guardada en `launcher.cfg`. Con otra versión, **play** la abre en el
   intérprete con los ajustes de pantalla completa y 16 bits, y **online**/**replays** se apagan
   (son de la 2.0 del port).
+- **Música**: suena la del menú de la versión elegida, la misma canción que carga su menú
+  (`menu.ogg` de la 2.0; `titulo.ogg` de la 1.0 y la demo; `6.ogg`, `5.ogg` o `23.ogg` de las
+  1.6; la de BennuGD, Super Pang...; a la 1.5 le falta la suya y suena la de la 2.0), y cambia
+  con la versión. La fila **Música** la apaga (`musica=` en `launcher.cfg`). El launcher suena
+  más bajo que el juego: los efectos al 40 % y la música al 45 %.
 - **Barra de piedra**: enlaces a pix.toms3.cc y a PiXJuegos.
 
 ## Otras versiones (agregado del port)
