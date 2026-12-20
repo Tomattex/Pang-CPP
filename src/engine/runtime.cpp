@@ -690,6 +690,18 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
             if (!next_shown_frame()) break;
             const int frames = g_frames_shown;
 
+            // A session this machine joined is over: its own game again, back on
+            // the Online screen (the one it ran was the host's).
+            if (net::guest_session_ended()) {
+                reset_engine();
+                std::vector<std::string> args = program_args;
+                args.push_back("--online=0");
+                start_run(own_boot(static_cast<uint32_t>(std::time(nullptr)), std::move(args)), true);
+                g_boot();
+                last_frame_ticks = SDL_GetTicks();
+                g_next_frame_ticks = last_frame_ticks + g_frame_ms;
+                continue;
+            }
             // Joining someone's game: catch up with it first.
             if (std::optional<net::Catchup> c = net::poll()) {
                 if (c->spectating) {

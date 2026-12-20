@@ -132,6 +132,7 @@ struct SessionState {
 };
 SessionState g;
 bool g_replaying = false;  // catching up: the game's calls come from the host's past
+bool g_guest_ended = false;  // a session this machine joined ended (guest_session_ended())
 
 // What the game sees of sessions: active(), is_host(), guest_control(),
 // player_name(). Every change goes into the journal, so a machine catching up
@@ -170,6 +171,7 @@ void end_broadcast();
 
 void end_session(End why) {
     if (!g.active) return;
+    if (!g.host) g_guest_ended = true;
     end_broadcast();
     if (g.link.open() && why != End::Lost) {
         g.link.send(Bye, {static_cast<uint8_t>(why)});
@@ -1074,6 +1076,14 @@ void end_replay() {
 }
 
 const char* build_id() { return PIXPANG_BUILD_ID; }
+
+bool guest_session_ended() {
+    if (!g_guest_ended) return false;
+    g_guest_ended = false;
+    g_joined = false;  // the new run is this machine's own, with its own options
+    forget_games();
+    return true;
+}
 
 void set_identity(const std::string& key, const std::string& country) {
     g_key = clean_nick(key);

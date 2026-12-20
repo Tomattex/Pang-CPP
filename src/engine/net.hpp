@@ -169,6 +169,11 @@ void fed();
 // and replays note it.
 const char* build_id();
 
+// True once (then false) after a session this machine had joined as the
+// guest ended: the game it was running is the host's, with the host's saved
+// data, so this machine's own starts anew (on the Online screen).
+bool guest_session_ended();
+
 // A session is running. While catching up these answer what the host's game
 // saw at that frame (its sessions with other players included).
 bool active();

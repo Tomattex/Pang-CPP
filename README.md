@@ -215,8 +215,9 @@ sin cerrarlo y lo re-ejecuta a toda velocidad (2500 frames tardan un cuarto de s
 verificando cada medio segundo de juego una huella del estado. Desde ese frame las dos
 máquinas corren en *lockstep*: cada frame se pasan solo las teclas. El retraso de entrada se
 calcula con el ping (2 o 3 frames en una LAN). Si las partidas dejaran de coincidir, la
-conexión se corta con un aviso y cada uno sigue solo. El invitado no escribe nada en su disco
-mientras juega en la partida de otro.
+conexión se corta con un aviso. El invitado no escribe nada en su disco mientras juega en la
+partida de otro, así que cuando la sesión termina (el otro se fue, se cortó la conexión) vuelve
+a su propio juego, con sus archivos, en la pantalla Online; el host sigue en el suyo.
 
 Solo se conectan dos ejecutables compilados del mismo commit y con los mismos datos del juego.
 
