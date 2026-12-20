@@ -667,9 +667,28 @@ uint8_t* Vm::raw(uint32_t a, size_t width) {
     } else if (a >= kGlobalBase && a < kLocalBase) {
         mem = &globals_;
         off = a - kGlobalBase;
+    } else if (a >= kHeapBase && (a - kHeapBase) / kHeapBlock < heap_.size()) {
+        mem = &heap_[(a - kHeapBase) / kHeapBlock];
+        off = (a - kHeapBase) % kHeapBlock;
     }
     if (!mem || off + width > mem->size()) return nullptr;
     return mem->data() + off;
+}
+
+uint32_t Vm::heap_alloc(size_t size) {
+    if (size == 0 || size > kHeapBlock) return 0;
+    size_t block = 0;
+    while (block < heap_.size() && !heap_[block].empty()) ++block;
+    if (block >= (0x100000000ull - kHeapBase) / kHeapBlock) return 0;
+    if (block == heap_.size()) heap_.emplace_back();
+    heap_[block].assign(size, 0);
+    return kHeapBase + static_cast<uint32_t>(block) * kHeapBlock;
+}
+
+void Vm::heap_free(uint32_t a) {
+    if (a < kHeapBase || (a - kHeapBase) % kHeapBlock != 0) return;
+    const size_t block = (a - kHeapBase) / kHeapBlock;
+    if (block < heap_.size()) std::vector<uint8_t>().swap(heap_[block]);
 }
 
 int32_t Vm::local32(Instance& i, uint32_t off) {

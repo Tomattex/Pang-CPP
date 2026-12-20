@@ -129,6 +129,11 @@ public:
 
     // --- Memory ---
     static constexpr uint32_t kGlobalBase = 0x10000000u, kLocalBase = 0x40000000u, kPrivateBase = 0x80000000u;
+    // Memory the program reaches only through pointers a system function gave
+    // it (net.dll's packets): blocks of up to kHeapBlock bytes from kHeapBase.
+    static constexpr uint32_t kHeapBase = 0xC0000000u, kHeapBlock = 1u << 20;
+    uint32_t heap_alloc(size_t size);  // zeroed; 0 if too big or out of blocks
+    void heap_free(uint32_t address);
     static constexpr uint32_t kSlotBits = 18, kSlots = 4096;
     uint32_t global_address(uint32_t offset) const { return kGlobalBase + offset; }
     uint32_t local_address(const Instance& i, uint32_t offset) const {
@@ -192,6 +197,7 @@ private:
     std::vector<uint8_t> globals_;
     std::vector<Slot> slots_;
     std::vector<int> free_slots_;
+    std::vector<std::vector<uint8_t>> heap_;  // by block; empty: free
     std::vector<Field> local_fields_;   // per dword of the locals
     std::vector<Field> global_fields_;  // per dword of the globals
     std::vector<int> global_index_;     // timer[n], scroll[n]: n

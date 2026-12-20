@@ -151,9 +151,15 @@ pixpang-fxi.exe "versiones\PiX Pang 1.6d\pixpang.dcb" [--window] [--colores16]
   el acto (dormido sigue hasta su FRAME), y una función que no usa FRAME ni locales no es un
   proceso: corre dentro del que la llama. También cada fuente usa su propia paleta, las líneas
   de los archivos llegan sin el salto y `get_id(0)` recorre todos los procesos (con eso limpia
-  el menú). Tiene `cd()`, `chdir()`, `getenv()`, `split()` y el `shell()` de `exec.dll`; la
-  partida en red por línea de comandos (`net.dll`) no está. Logo, menú y marcadores dan
-  iguales a su intérprete original.
+  el menú). Tiene `cd()`, `chdir()`, `getenv()`, `split()`, el `shell()` de `exec.dll` y la
+  partida en red por LAN de `net.dll` (SDL_net por UDP; el programa toca sus paquetes con
+  punteros, así que viven en un montón del intérprete con la forma de los de SDL_net). Se
+  arranca como en el original, por línea de comandos: una máquina con
+  `pixpang-fxi.exe "versiones\PiX Pang 2.1 (Fénix)\pixpang.dcb" servidor` juega y transmite, y
+  otra con la IP de esa en vez de `servidor` ve su pantalla y maneja al jugador 2 (el servidor
+  tiene que elegir 2 jugadores, y el puerto UDP 52000 tiene que estar abierto). Es el modo a
+  medio hacer de la 2.1: el cliente ve los gráficos de los procesos del servidor, sin textos ni
+  fondo. Logo, menú y marcadores dan iguales a su intérprete original.
 - **2.1 y pre-2.1 (BennuGD 1.0)**: su `.dcb` (0x0710) numera como 0.93 y trae los nombres de
   las funciones del sistema que usa, que se buscan por nombre. A diferencia de 0.93 toda llamada
   es un proceso, `STRI2CHR` da un número, los tipos tienen otra numeración (8 trozos por tipo)

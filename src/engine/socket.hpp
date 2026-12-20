@@ -51,6 +51,20 @@ void poll(std::vector<Watch>& watches, int ms);
 // IPv4 addresses of this machine's network interfaces (no loopback; on
 // Windows only those with a gateway, when there are any).
 std::vector<std::string> local_addresses();
+
+// --- UDP (the old PiX Pang 2.1's LAN game, through the interpreter) ---
+// Addresses as SDL_net keeps them: IPv4 host and port in network byte order.
+struct UdpAddress {
+    uint32_t host = 0;
+    uint16_t port = 0;
+};
+// A non-blocking UDP socket on `port` (0: any free one); kInvalid on error.
+Handle open_udp(uint16_t port);
+// `host` (a name or a dotted address) on `port`; false if it has none.
+bool resolve_udp(const std::string& host, uint16_t port, UdpAddress& out);
+bool send_udp(Handle h, const UdpAddress& to, const uint8_t* data, size_t size);
+// A datagram waiting: its size (cut to `size`) and sender; 0 if none, -1 on error.
+int recv_udp(Handle h, uint8_t* data, size_t size, UdpAddress& from);
 std::string last_error();
 
 // A connection carrying length-prefixed messages: [u32 size][u8 type][payload].

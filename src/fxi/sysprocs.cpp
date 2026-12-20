@@ -7,6 +7,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <map>
 #include <regex>
 #include <string>
 #include <unordered_map>
@@ -16,6 +17,7 @@
 #include "engine/files.hpp"
 #include "engine/graphics.hpp"
 #include "engine/input.hpp"
+#include "engine/socket.hpp"
 #include "fxi/vm.hpp"
 
 namespace fxi {
@@ -58,6 +60,91 @@ void set_mode(Vm& vm, int w, int h, int depth) {
 const std::string& text(Vm& vm, int32_t id) { return vm.strings.get(id); }
 std::string utf8(Vm& vm, int32_t id) { return to_utf8(vm.strings.get(id)); }
 int32_t new_string(Vm& vm, std::string latin1) { return vm.strings.make_used(std::move(latin1)); }
+
+// --- net.dll ----------------------------------------------------------------------------
+// 2.1's LAN game (from the command line: "servidor", or the server's address).
+// net.dll is SDL_net 1.2 for Fénix; 2.1 uses its UDP part, and reads and writes
+// its packets (SDL_net's UDPpacket) in place through pointers, so they live in
+// the interpreter's heap with that layout: channel, data, len, maxlen, status,
+// then the address (host and port in network byte order).
+namespace net {
+
+constexpr uint32_t kChannel = 0, kData = 4, kLen = 8, kMaxLen = 12, kStatus = 16, kHost = 20, kPort = 24, kSize = 28;
+constexpr int kMaxChannels = 32;  // SDLNET_MAX_UDPCHANNELS
+
+struct State {
+    std::map<int, fx::sock::Handle> sockets;                                   // by the program's number
+    std::map<std::pair<int, int>, std::vector<fx::sock::UdpAddress>> channels;  // (socket, channel)
+    std::map<int, uint32_t> packets;                                           // UDPpacket addresses
+};
+State& state() {
+    static State s;
+    return s;
+}
+
+uint32_t packet(int n) {
+    const auto it = state().packets.find(n);
+    return it == state().packets.end() ? 0 : it->second;
+}
+
+void free_packet(Vm& vm, int n) {
+    if (const uint32_t p = packet(n)) {
+        vm.heap_free(static_cast<uint32_t>(vm.read32(p + kData)));
+        vm.heap_free(p);
+        state().packets.erase(n);
+    }
+}
+
+void close(int sock) {
+    if (const auto it = state().sockets.find(sock); it != state().sockets.end()) {
+        fx::sock::close(it->second);
+        state().sockets.erase(it);
+    }
+    std::erase_if(state().channels, [sock](const auto& c) { return c.first.first == sock; });
+}
+
+int32_t send(Vm& vm, int sock, int channel, int n) {
+    const auto s = state().sockets.find(sock);
+    const uint32_t p = packet(n);
+    if (s == state().sockets.end() || !p) return 0;
+    const int len = std::clamp(vm.read32(p + kLen), 0, vm.read32(p + kMaxLen));
+    std::vector<uint8_t> data(static_cast<size_t>(len));
+    const uint32_t from = static_cast<uint32_t>(vm.read32(p + kData));
+    for (int k = 0; k < len; ++k) data[static_cast<size_t>(k)] = vm.read8(from + static_cast<uint32_t>(k));
+    std::vector<fx::sock::UdpAddress> to;
+    if (channel < 0) to.push_back({static_cast<uint32_t>(vm.read32(p + kHost)), vm.read16(p + kPort)});
+    else if (const auto c = state().channels.find({sock, channel}); c != state().channels.end()) to = c->second;
+    int32_t sent = 0;
+    for (const fx::sock::UdpAddress& a : to) sent += fx::sock::send_udp(s->second, a, data.data(), data.size());
+    vm.write32(p + kStatus, sent ? len : -1);
+    return sent;
+}
+
+int32_t recv(Vm& vm, int sock, int n) {
+    const auto s = state().sockets.find(sock);
+    const uint32_t p = packet(n);
+    if (s == state().sockets.end() || !p) return -1;
+    std::vector<uint8_t> data(static_cast<size_t>(std::max(0, vm.read32(p + kMaxLen))));
+    fx::sock::UdpAddress from;
+    const int got = fx::sock::recv_udp(s->second, data.data(), data.size(), from);
+    if (got <= 0) return got;
+    const uint32_t to = static_cast<uint32_t>(vm.read32(p + kData));
+    for (int k = 0; k < got; ++k) vm.write8(to + static_cast<uint32_t>(k), data[static_cast<size_t>(k)]);
+    vm.write32(p + kLen, got);
+    vm.write32(p + kStatus, got);
+    vm.write32(p + kHost, static_cast<int32_t>(from.host));
+    vm.write16(p + kPort, from.port);
+    // The channel the sender is bound to on this socket, or -1.
+    int channel = -1;
+    for (const auto& [key, list] : state().channels)
+        if (key.first == sock && channel < 0)
+            for (const fx::sock::UdpAddress& a : list)
+                if (a.host == from.host && a.port == from.port) channel = key.second;
+    vm.write32(p + kChannel, channel);
+    return 1;
+}
+
+}  // namespace net
 
 // Fénix 0.92's directory functions work on the real current directory, which
 // is also where the game's relative paths start (the data directory here).
@@ -395,6 +482,48 @@ const std::unordered_map<std::string, SysFunc>& handlers() {
          }},
         {"GLOB(S)", [](Vm& vm, Instance&, int32_t* a) { return new_string(vm, to_latin1(fx::glob(utf8(vm, a[0])))); }},
 
+        // --- net.dll (UDP, what 2.1 uses) ---
+        {"NET_INIT()", [](Vm&, Instance&, int32_t*) { return fx::sock::startup() ? 0 : -1; }},
+        {"NET_QUIT()",
+         [](Vm& vm, Instance&, int32_t*) {
+             while (!net::state().sockets.empty()) net::close(net::state().sockets.begin()->first);
+             while (!net::state().packets.empty()) net::free_packet(vm, net::state().packets.begin()->first);
+             return 0;
+         }},
+        {"NET_UDP_ALLOCPACKET(II)",
+         [](Vm& vm, Instance&, int32_t* a) {
+             net::free_packet(vm, a[0]);
+             const uint32_t p = vm.heap_alloc(net::kSize), data = vm.heap_alloc(static_cast<size_t>(std::max(1, a[1])));
+             if (!p || !data) return 0;
+             vm.write32(p + net::kChannel, -1);
+             vm.write32(p + net::kData, static_cast<int32_t>(data));
+             vm.write32(p + net::kMaxLen, a[1]);
+             net::state().packets[a[0]] = p;
+             return 1;
+         }},
+        {"NET_UDP_FREEPACKET(I)", [](Vm& vm, Instance&, int32_t* a) { net::free_packet(vm, a[0]); return 0; }},
+        {"NET_UDP_GETPACKET(I)", [](Vm&, Instance&, int32_t* a) { return static_cast<int32_t>(net::packet(a[0])); }},
+        {"NET_UDP_OPEN(II)",
+         [](Vm&, Instance&, int32_t* a) {
+             net::close(a[0]);
+             const fx::sock::Handle udp = fx::sock::open_udp(static_cast<uint16_t>(a[1]));
+             if (udp == fx::sock::kInvalid) return -1;
+             net::state().sockets[a[0]] = udp;
+             return 0;
+         }},
+        {"NET_UDP_CLOSE(I)", [](Vm&, Instance&, int32_t* a) { net::close(a[0]); return 0; }},
+        {"NET_UDP_BIND(IISI)",
+         [](Vm& vm, Instance&, int32_t* a) {
+             fx::sock::UdpAddress to;
+             if (a[1] < 0 || a[1] >= net::kMaxChannels || !fx::sock::resolve_udp(utf8(vm, a[2]), static_cast<uint16_t>(a[3]), to))
+                 return -1;
+             net::state().channels[{a[0], a[1]}].push_back(to);
+             return a[1];
+         }},
+        {"NET_UDP_UNBIND(II)", [](Vm&, Instance&, int32_t* a) { net::state().channels.erase({a[0], a[1]}); return 0; }},
+        {"NET_UDP_SEND(III)", [](Vm& vm, Instance&, int32_t* a) { return net::send(vm, a[0], a[1], a[2]); }},
+        {"NET_UDP_RECV(II)", [](Vm& vm, Instance&, int32_t* a) { return net::recv(vm, a[0], a[1]); }},
+
         // --- Sound ---
         {"LOAD_SONG(S)", [](Vm& vm, Instance&, int32_t* a) { return fx::load_song(utf8(vm, a[0])); }},
         {"PLAY_SONG(II)", [](Vm&, Instance&, int32_t* a) { fx::play_song(a[0], a[1]); return 1; }},
@@ -458,8 +587,23 @@ void setup_sysprocs(const Vm& vm) {
             next += 2;  // EXECCMDPIPE and EXECCMD, which 2.1 does not use
             add(next++, "SHELL", "S");
         }
-        // net.dll (2.1's old LAN game, only from the command line) is not
-        // here: its functions stay unknown.
+        if (name == "net") {
+            // In net.dll's order (RegisterFunctions()); the TCP and socket-set
+            // ones, which 2.1 does not use, have no handler.
+            static constexpr const char* kNet[][2] = {
+                {"NET_INIT", ""}, {"NET_QUIT", ""}, {"NET_RESOLVEHOST", "ISI"}, {"NET_RESOLVEHOST2", "III"},
+                {"NET_TCP_OPEN", "I"}, {"NET_TCP_CLOSE", "I"}, {"NET_TCP_ACCEPT", "I"}, {"NET_TCP_GETPEERADDRESS", "I"},
+                {"NET_TCP_SEND", "IPI"}, {"NET_TCP_RECV", "IPI"}, {"NET_GET_HOST", "I"}, {"NET_GET_PORT", "I"},
+                {"NET_UDP_ALLOCPACKET", "II"}, {"NET_UDP_RESIZEPACKET", "II"}, {"NET_UDP_FREEPACKET", "I"},
+                {"NET_UDP_ALLOCPACKETV", "III"}, {"NET_UDP_FREEPACKETV", "I"}, {"NET_UDP_GETPACKET", "I"},
+                {"NET_UDP_GETPACKETV", "I"}, {"NET_UDP_OPEN", "II"}, {"NET_UDP_CLOSE", "I"}, {"NET_UDP_BIND", "IISI"},
+                {"NET_UDP_BIND2", "IIII"}, {"NET_UDP_UNBIND", "II"}, {"NET_UDP_SEND", "III"}, {"NET_UDP_RECV", "II"},
+                {"NET_UDP_SENDV", "III"}, {"NET_UDP_RECVV", "II"}, {"NET_UDP_GETPEERADDRESS", "II"},
+                {"NET_SOCKETSET_ALLOC", "II"}, {"NET_SOCKETSET_FREE", "I"}, {"NET_SOCKETSET_TCP_ADD", "II"},
+                {"NET_SOCKETSET_UDP_ADD", "II"}, {"NET_SOCKETSET_TCP_DEL", "II"}, {"NET_SOCKETSET_UDP_DEL", "II"},
+                {"NET_SOCKETSET_CHECK", "II"}, {"NET_SOCKETSET_TCP_READY", "I"}, {"NET_SOCKETSET_UDP_READY", "I"}};
+            for (const auto& f : kNet) add(next++, f[0], f[1]);
+        }
     }
 }
 

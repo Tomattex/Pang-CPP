@@ -252,6 +252,69 @@ void poll(std::vector<Watch>& watches, int ms) {
     }
 }
 
+Handle open_udp(uint16_t port) {
+    if (!startup()) return kInvalid;
+    const auto s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    const Handle h = static_cast<Handle>(s);
+    if (h == kInvalid) {
+        g_error = "socket()";
+        return kInvalid;
+    }
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_ANY);
+    a.sin_port = htons(port);
+    if (bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a) != 0) {
+        g_error = "bind()";
+        close(h);
+        return kInvalid;
+    }
+    set_nonblocking(h);
+    return h;
+}
+
+bool resolve_udp(const std::string& host, uint16_t port, UdpAddress& out) {
+    if (!startup()) return false;
+    addrinfo hints{}, *res = nullptr;
+    hints.ai_family = AF_INET;
+    hints.ai_socktype = SOCK_DGRAM;
+    if (getaddrinfo(host.c_str(), nullptr, &hints, &res) != 0 || !res) return false;
+    out.host = reinterpret_cast<sockaddr_in*>(res->ai_addr)->sin_addr.s_addr;
+    out.port = htons(port);
+    freeaddrinfo(res);
+    return true;
+}
+
+bool send_udp(Handle h, const UdpAddress& to, const uint8_t* data, size_t size) {
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = to.host;
+    a.sin_port = to.port;
+#ifdef _WIN32
+    const int n = ::sendto(static_cast<SOCKET>(h), reinterpret_cast<const char*>(data), static_cast<int>(size), 0,
+                           reinterpret_cast<sockaddr*>(&a), sizeof a);
+#else
+    const auto n = ::sendto(h, data, size, 0, reinterpret_cast<sockaddr*>(&a), sizeof a);
+#endif
+    return n >= 0;
+}
+
+int recv_udp(Handle h, uint8_t* data, size_t size, UdpAddress& from) {
+    sockaddr_in a{};
+    socklen_t len = sizeof a;
+#ifdef _WIN32
+    int n = ::recvfrom(static_cast<SOCKET>(h), reinterpret_cast<char*>(data), static_cast<int>(size), 0,
+                       reinterpret_cast<sockaddr*>(&a), &len);
+    if (n < 0 && WSAGetLastError() == WSAEMSGSIZE) n = static_cast<int>(size);  // longer than the buffer: cut
+#else
+    const auto n = ::recvfrom(h, data, size, MSG_TRUNC, reinterpret_cast<sockaddr*>(&a), &len);
+#endif
+    if (n < 0) return would_block() ? 0 : -1;
+    from.host = a.sin_addr.s_addr;
+    from.port = a.sin_port;
+    return static_cast<int>(std::min<size_t>(static_cast<size_t>(n), size));
+}
+
 std::vector<std::string> local_addresses() {
     std::vector<std::string> out;
 #ifdef _WIN32
