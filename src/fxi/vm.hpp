@@ -112,6 +112,9 @@ public:
     explicit Vm(Dcb dcb);
     ~Vm();
     const Dcb& dcb() const { return dcb_; }
+    // Processes whose code does what the interpreter treats specially: the
+    // functions that FRAME (their caller waits), and CLONE (pixpang-fxi --scan).
+    std::string scan() const;
     Strings strings;
 
     // Creates the program's own process (it runs in the next pass) with the

@@ -103,7 +103,33 @@ fs::path resolve(std::string_view fenix_path) {
 
     fs::path rel(std::u8string(rest.begin(), rest.end()));  // game strings are UTF-8
     if (rel.is_absolute()) return rel;
+#ifdef _WIN32
     return g_data_dir / rel;
+#else
+    // The games were written for Windows, whose file names ignore case
+    // ("cosas/music5.iT"): each part that is not there as written is looked
+    // for in its folder whatever its case. What is not found stays as written
+    // (a file about to be created).
+    std::error_code ec;
+    fs::path out = g_data_dir;
+    if (fs::exists(out / rel, ec)) return out / rel;
+    for (const fs::path& part : rel) {
+        fs::path next = out / part;
+        if (!fs::exists(next, ec) && fs::is_directory(out, ec)) {
+            const auto part8 = part.u8string();
+            const std::string want = lower(std::string(part8.begin(), part8.end()));
+            for (const auto& e : fs::directory_iterator(out, ec)) {
+                const auto name = e.path().filename().u8string();
+                if (lower(std::string(name.begin(), name.end())) == want) {
+                    next = e.path();
+                    break;
+                }
+            }
+        }
+        out = std::move(next);
+    }
+    return out;
+#endif
 }
 
 bool file_exists(std::string_view fenix_path) {

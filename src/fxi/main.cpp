@@ -11,6 +11,7 @@
 #include <SDL3/SDL_main.h>
 
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <stdexcept>
 #include <string>
@@ -74,6 +75,16 @@ int main(int argc, char** args) {
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "PiX Pang", "Uso: pixpang-fxi <juego.dcb>", nullptr);
         return 1;
     }
+    // --scan: what the program does that the interpreter treats specially, and nothing else.
+    for (int i = 1; i < argc; ++i)
+        if (std::string(args[i]) == "--scan") {
+            const auto data = fx::read_file(utf8_path(g_dcb));
+            std::string error;
+            auto dcb = data ? fxi::load_dcb(*data, error) : std::nullopt;
+            if (!dcb) return std::fprintf(stderr, "%s: %s\n", g_dcb.c_str(), error.c_str()), 1;
+            std::printf("%s", fxi::Vm(std::move(*dcb)).scan().c_str());
+            return 0;
+        }
     // The game's folder is where it runs, as when fxi was started there: its
     // relative paths and Fénix 0.92's cd() start from it.
     fx::set_data_dir(fs::absolute(utf8_path(g_dcb)).parent_path());

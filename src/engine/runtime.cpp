@@ -103,11 +103,27 @@ int g_timer_carry = 0;  // ms not yet added to timer[]
 int64_t g_clock_epoch = 0;
 int32_t g_clock_utc_offset = 0;
 
+// localtime() / gmtime() into `out`, thread-safe on every system.
+void local_tm(const std::time_t& t, std::tm& out) {
+#ifdef _WIN32
+    localtime_s(&out, &t);
+#else
+    localtime_r(&t, &out);
+#endif
+}
+void utc_tm(const std::time_t& t, std::tm& out) {
+#ifdef _WIN32
+    gmtime_s(&out, &t);
+#else
+    gmtime_r(&t, &out);
+#endif
+}
+
 int32_t utc_offset_now() {
     const std::time_t t = std::time(nullptr);
     std::tm local{}, utc{};
-    localtime_s(&local, &t);
-    gmtime_s(&utc, &t);
+    local_tm(t, local);
+    utc_tm(t, utc);
     utc.tm_isdst = local.tm_isdst;
     return static_cast<int32_t>(std::mktime(&local) - std::mktime(&utc));
 }
@@ -270,7 +286,7 @@ int time() { return static_cast<int>(g_clock_epoch + static_cast<int64_t>(g_game
 std::string ftime(std::string_view format, int t) {
     std::tm tm{};
     const std::time_t tt = static_cast<std::time_t>(t) + g_clock_utc_offset;
-    gmtime_s(&tm, &tt);
+    utc_tm(tt, tm);
     char buf[256];
     const size_t n = std::strftime(buf, sizeof buf, std::string(format).c_str(), &tm);
     return std::string(buf, n);
@@ -694,9 +710,9 @@ int run(int argc, char** args, const RunOptions& options, void (*boot)()) {
             // the Online screen (the one it ran was the host's).
             if (net::guest_session_ended()) {
                 reset_engine();
-                std::vector<std::string> args = program_args;
-                args.push_back("--online=0");
-                start_run(own_boot(static_cast<uint32_t>(std::time(nullptr)), std::move(args)), true);
+                std::vector<std::string> own_args = program_args;
+                own_args.push_back("--online=0");
+                start_run(own_boot(static_cast<uint32_t>(std::time(nullptr)), std::move(own_args)), true);
                 g_boot();
                 last_frame_ticks = SDL_GetTicks();
                 g_next_frame_ticks = last_frame_ticks + g_frame_ms;

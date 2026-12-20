@@ -1,0 +1,36 @@
+name: Juego en Linux
+
+# The game, the launcher, the Fénix interpreter and the tools, built as a
+# Linux player would (g++ 14, SDL3 with X11, Wayland, ALSA and PulseAudio).
+# The game's data is not in the repository, so this only builds.
+on:
+  push:
+    paths:
+      - 'src/**'
+      - 'third_party/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/game-linux.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencias
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-14 cmake ninja-build pkg-config \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev \
+            libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
+            libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev \
+            libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
+      - name: Compilar
+        env:
+          CC: gcc-14
+          CXX: g++-14
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build
+      - name: Lo que salió
+        run: ls -la build/bin

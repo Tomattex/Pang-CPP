@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <initializer_list>
 #include <stdexcept>
 #include <unordered_map>
@@ -567,6 +568,39 @@ Vm::Vm(Dcb dcb)
 
 Vm::~Vm() = default;
 
+std::string Vm::scan() const {
+    std::string out;
+    for (const ProcDef& p : dcb_.procs) {
+        bool frame = false, clone = false;
+        for (size_t k = 0; k < p.code.size(); k += p.code[k] & 0x80 ? 2 : 1) {
+            frame |= p.code[k] == MN_FRAME;
+            clone |= p.code[k] == MN_CLONE;
+        }
+        const bool function = (p.flags & kFunction) && (fenix093_ || bennu_);
+        const bool in_place = fenix093_ && !(p.flags & (kUsesFrame | kUsesLocals | kUsesPublics));
+        if ((function && frame) || clone)
+            out += p.name + (function ? " (FUNCTION)" : "") + (in_place ? " (en el lugar)" : "") + (frame ? " FRAME" : "") +
+                   (clone ? " CLONE" : "") + "\n";
+    }
+    // Arrays of strings: save() writes only their first one (save_type()).
+    const std::function<void(const Var&, const std::string&, int)> string_arrays = [&](const Var& v, const std::string& where,
+                                                                                int depth) {
+        const std::string name = where + dcb_.name_of(v.id);
+        uint32_t count = 1;
+        int n = 0;
+        while (n < TypeDef::kChunks && v.type.base[n] == T_ARRAY) count *= v.type.count[n++];
+        if (n >= TypeDef::kChunks) return;
+        if (v.type.base[n] == T_STRING && count > 1) out += name + "[" + std::to_string(count) + "] STRING\n";
+        if (v.type.base[n] == T_STRUCT && depth < 8 && v.type.members < dcb_.varspaces.size())
+            for (const Var& m : dcb_.varspaces[v.type.members]) string_arrays(m, name + ".", depth + 1);
+    };
+    for (const Var& v : dcb_.glovars) string_arrays(v, "GLOBAL ", 0);
+    for (const Var& v : dcb_.locvars) string_arrays(v, "LOCAL ", 0);
+    for (const ProcDef& p : dcb_.procs)
+        for (const Var& v : p.vars) string_arrays(v, p.name + " ", 0);
+    return out + std::to_string(dcb_.procs.size()) + " procesos\n";
+}
+
 int Vm::proc_of(fx::TypeId t) const {
     const auto* p = static_cast<const ProcDef*>(t);
     if (dcb_.procs.empty() || p < dcb_.procs.data() || p >= dcb_.procs.data() + dcb_.procs.size()) return -1;
@@ -746,6 +780,8 @@ size_t Vm::save_type(std::vector<uint8_t>& out, uint32_t a, const TypeDef& t) {
             for (uint32_t k = 0; k < count; ++k) out.push_back(read8(a + k));
             return count;
         case T_STRING: {
+            // Fénix writes the first string of an array only (measured: the original
+            // 0.84 writes PiX Pang 1.5's records.dat, 11 points and 11 names, in 48 bytes).
             const uint32_t n_strings = bennu_ ? count : 1;
             for (uint32_t k = 0; k < n_strings; ++k) {
                 const std::string& s = string_at(a + 4 * k);
