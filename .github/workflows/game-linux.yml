@@ -1,36 +1,80 @@
 name: Juego en Linux
 
-# The game, the launcher, the Fénix interpreter and the tools, built as a
-# Linux player would (g++ 14, SDL3 with X11, Wayland, ALSA and PulseAudio).
-# The game's data is not in the repository, so this only builds.
+# The game, the launcher, the Fénix interpreter and the tools, built for
+# Linux players: on Ubuntu 22.04, so the programs also run on older systems
+# (glibc 2.35), with SDL3 statically linked (it loads X11 or Wayland and the
+# sound system it finds at run time) and the C++ library statically linked.
+# Then they are run for real, with no screen, against the game's data (the
+# public PiX-Pang-2.0 repository): the regression check (the translated 2.0
+# against pixpang.dcb on the interpreter, 60 screenshots) and the launcher.
+# The programs are kept as a download (Actions → the run → Artifacts).
 on:
   push:
     paths:
       - 'src/**'
       - 'third_party/**'
+      - 'tools/regresion.py'
       - 'CMakeLists.txt'
       - '.github/workflows/game-linux.yml'
   workflow_dispatch:
 
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
       - name: Dependencias
         run: |
           sudo apt-get update
-          sudo apt-get install -y g++-14 cmake ninja-build pkg-config \
+          sudo apt-get install -y g++-12 ninja-build pkg-config python3-pil \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev libxi-dev libxss-dev \
             libxtst-dev libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
             libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev \
             libasound2-dev libpulse-dev libudev-dev libdbus-1-dev
       - name: Compilar
         env:
-          CC: gcc-14
-          CXX: g++-14
+          CC: gcc-12
+          CXX: g++-12
         run: |
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --version  # the runner's own (Ubuntu 22.04's is older than 3.24)
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_EXE_LINKER_FLAGS="-static-libstdc++ -static-libgcc"
           cmake --build build -- -k 0  # every error at once
-      - name: Lo que salió
-        run: ls -la build/bin
+      - name: Los datos del juego
+        uses: actions/checkout@v4
+        with:
+          repository: Tomattex/PiX-Pang-2.0
+          path: data
+      - name: Probar sin pantalla
+        env:
+          SDL_VIDEODRIVER: offscreen
+          SDL_AUDIODRIVER: dummy
+        run: |
+          python3 tools/regresion.py data build/bin
+          # The launcher opens and draws (and starts nothing: no clicks).
+          (cd data && ../build/bin/pixpang-launcher --window --shot /tmp/launcher_#.png --frames 120)
+          test -s /tmp/launcher_000120.png
+      - name: Empaquetar
+        run: |
+          mkdir -p pkg/pixpang-linux
+          cp build/bin/pixpang build/bin/pixpang-launcher build/bin/pixpang-fxi pkg/pixpang-linux/
+          strip pkg/pixpang-linux/*
+          cat > pkg/pixpang-linux/LEEME-linux.txt <<'EOF'
+          PiX Pang 2.0 - port en C++ para Linux (x86-64)
+
+          1. Hace falta la carpeta del juego, con sus datos (fpg/, fnt/, wav/, cd-ogg/,
+             tour/, cosas/, fondos/, lng/ y pixpang.dcb): por ejemplo
+             git clone https://github.com/Tomattex/PiX-Pang-2.0
+          2. Copiá pixpang, pixpang-launcher y pixpang-fxi en esa carpeta.
+          3. Abrí ./pixpang-launcher (o ./pixpang para ir directo al juego).
+
+          Funciona con X11 o Wayland y con PulseAudio, PipeWire o ALSA. Las otras
+          versiones de PiX Pang van en una carpeta versiones/ dentro de la del juego.
+          EOF
+          sed -i 's/^          //' pkg/pixpang-linux/LEEME-linux.txt
+          tar -C pkg -czf pixpang-linux-x86_64.tar.gz pixpang-linux
+          ls -la pkg/pixpang-linux pixpang-linux-x86_64.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pixpang-linux-x86_64
+          path: pixpang-linux-x86_64.tar.gz

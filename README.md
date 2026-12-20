@@ -61,6 +61,26 @@ enlazador:
 python port\tools\resolve_crash.py port\build\bin\pixpang.map 0x5F9E7 0x43179
 ```
 
+## Linux
+
+Cada cambio se compila en Ubuntu 22.04 (`.github/workflows/game-linux.yml`), con SDL3 y la
+biblioteca de C++ enlazadas dentro, así que los programas corren en cualquier distribución de
+glibc 2.35 en adelante con X11 o Wayland y PulseAudio, PipeWire o ALSA. Después se prueban de
+verdad sin pantalla contra los datos del repo del juego: la prueba de regresión (60 capturas,
+la 2.0 traducida contra la original en el intérprete) y el launcher. El resultado queda para
+bajar en la página de esa corrida de Actions, en **Artifacts**: `pixpang-linux-x86_64.tar.gz`,
+con `pixpang`, `pixpang-launcher` y `pixpang-fxi` para copiar en la carpeta del juego.
+
+Para compilarlo a mano: g++ 12 o posterior, CMake ≥ 3.24, Ninja y las cabeceras de X11,
+Wayland y ALSA/PulseAudio que pide SDL3 (la lista está en el workflow), y
+
+```sh
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release && cmake --build build
+```
+
+En Linux los nombres de archivo distinguen mayúsculas y el juego se hizo para Windows: las rutas
+del juego que no existen tal cual se buscan sin importar mayúsculas.
+
 ## Ejecutar
 
 ```bat
