@@ -920,6 +920,11 @@ void boot() {
     set_title("PiX Pang");
     set_icon(0, 921);
     set_fps(60, 9);  // the game's: its balls and panels move per frame (Fénix's default is 25)
+    // The whole screen every frame, not Fénix's zones: a text's box there stops
+    // short of the bottom of its letters when none of them reaches the top of
+    // the line (its accents are lower), and a ball crossing it left them cut.
+    restore_type = 1;
+    dump_type = 1;
     audio::set_gains(kEffectsGain, kMusicGain);
     play_music();
 
