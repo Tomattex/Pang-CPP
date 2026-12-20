@@ -161,4 +161,5 @@ void reset_globals() {
     modo_ranking = 1;
     volver_online = 0;
     tarjeta_online = 0;
+    tarjeta_logros = 0;
 }

@@ -226,7 +226,12 @@ No existe en el original: es un extra que no cambia nada del juego cuando no se 
   vuelve al anterior.
 - **Perfiles**: la tarjeta de un jugador (Intro sobre él en Partidas o Ranking) muestra su
   país, su mejor puntaje de cada modo (con el puesto si está en el ranking), cuántas partidas
-  jugó (y cuántas online) y desde cuándo juega. Esc la cierra.
+  jugó (y cuántas online) y desde cuándo juega. Esc la cierra. Con izquierda o derecha pasa a
+  sus **logros**, 12, que da el servidor y no se pierden: primera partida, 50 partidas, primera
+  partida online, 20 online, los cinco jefes de la aventura (el fantasma, los marcianos, el
+  gusano, Ultraball y, terminándola, Maskara: un jefe cuenta como vencido cuando la partida
+  llegó al nivel siguiente), 100.000 y 1.000.000 de puntos, y haber sido el primero de algún
+  ranking. Los que faltan se ven transparentes.
 - **Por IP**: abajo en esa pantalla se puede escribir la IP de alguien en vez de usar la lista
   (para una LAN, o sin servidor; el host necesita el puerto TCP 7777 abierto).
 

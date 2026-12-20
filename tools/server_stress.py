@@ -461,6 +461,8 @@ def do_profile(src):
         return fail("bad profile %r" % lines[:3])
     for l in lines[1:-1]:
         f = l.split("\t")
+        if f[0] == "LOGROS" and len(f) == 2 and f[1].isdigit():
+            continue
         if f[0] != "BEST" or len(f) != 7 or f[1] not in ("1", "2", "3"):
             return fail("bad profile line %r" % l)
     note("profile")

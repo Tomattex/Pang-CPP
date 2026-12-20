@@ -3,6 +3,7 @@
 #include "game/online.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <map>
 #include <memory>
 #include <random>
@@ -29,8 +30,9 @@ enum class W {
     Waiting, BackKey, Nick, Games, Searching, NoGames, ServerDown, JoinIp, ChooseKeys,
     TabReplays, NoReplays, ReplayKeys, DeleteAgain, TabRanking, LoadingRanking, NoScores, Watch,
     NickTaken, CardWatch, CardJoin, CardSpectate, CardNick, LoadingProfile, NoProfile, GamesPlayed, PlayingSince,
-    Place, Count
+    Place, Achievements, OfCount, Count
 };
+constexpr int kAchievements = 12;  // as the game server awards them (tools/server.cpp kLogro...)
 constexpr int kNetWords = static_cast<int>(fx::net::Text::Desync) + 1;
 constexpr int kReplayWords = static_cast<int>(fx::replay::Text::LiveEnded) + 1;
 constexpr int kRankingWords = static_cast<int>(fx::ranking::Text::DownloadFailed) + 1;
@@ -42,6 +44,7 @@ struct Language {
     const char* replay[kReplayWords];  // in fx::replay::Text order
     const char* menu[kMenuWords];      // in W order
     const char* ranking[kRankingWords];  // in fx::ranking::Text order
+    const char* achievements[kAchievements];  // in the server's order
 };
 
 // One entry per lng/*.lng file of the game.
@@ -69,8 +72,9 @@ const Language kLanguages[] = {
       "Repeticiones", "No hay repeticiones guardadas", "Intro - Ver    Supr - Borrar    Esc - Volver", "Supr otra vez para borrarla", "Ranking", "Cargando el ranking...", "Todavía no hay puntajes", "mirar",
       "Ese apodo ya es de otro jugador", "Intro - Ver la repetición    Esc - Volver", "Intro - Unirse    Esc - Volver",
       "Intro - Mirar    Esc - Volver", "Intro - Cambiar el apodo    Esc - Volver", "Cargando el perfil...",
-      "Todavía no jugó online", "Partidas: %s  (%s online)", "Jugando desde el %s", "puesto %s"},
-     {"¡Entraste al ranking online! Puesto %s", "Descargando la repetición...", "No se pudo descargar la repetición"}},
+      "Todavía no jugó online", "Partidas: %s  (%s online)", "Jugando desde el %s", "puesto %s", "Logros", "%s de %s"},
+     {"¡Entraste al ranking online! Puesto %s", "Descargando la repetición...", "No se pudo descargar la repetición"},
+     {"Primera partida", "50 partidas", "Partida online", "20 online", "Fantasma", "Marcianos", "Gusano", "Ultraball", "Aventura completa", "100.000 puntos", "1.000.000 puntos", "Número 1"}},
     {"english",
      {"Your IP: %s", "Listed as %s (code %s)", "Connecting to the game server...", "Player 2 is connecting...",
       "%s is joining... %s", "Connecting to %s...", "Joining %s's game... %s", "Port %s is in use",
@@ -92,8 +96,9 @@ const Language kLanguages[] = {
       "Replays", "No replays saved", "Enter - Watch    Del - Delete    Esc - Back", "Del again to delete it", "Ranking", "Loading the ranking...", "No scores yet", "watch",
       "That nickname belongs to another player", "Enter - Watch the replay    Esc - Back", "Enter - Join    Esc - Back",
       "Enter - Watch    Esc - Back", "Enter - Change the nickname    Esc - Back", "Loading the profile...",
-      "Has not played online yet", "Games: %s  (%s online)", "Playing since %s", "place %s"},
-     {"You made the online ranking! Place %s", "Downloading the replay...", "Could not download the replay"}},
+      "Has not played online yet", "Games: %s  (%s online)", "Playing since %s", "place %s", "Achievements", "%s of %s"},
+     {"You made the online ranking! Place %s", "Downloading the replay...", "Could not download the replay"},
+     {"First game", "50 games", "Online game", "20 online", "Ghost", "Martians", "Worm", "Ultraball", "Tour completed", "100,000 points", "1,000,000 points", "Number one"}},
     {"catala",
      {"La teva IP: %s", "A la llista com a %s (codi %s)", "Connectant amb el servidor de partides...",
       "El jugador 2 s'està connectant...", "%s s'està unint... %s", "Connectant amb %s...",
@@ -117,8 +122,9 @@ const Language kLanguages[] = {
       "Repeticions", "No hi ha repeticions desades", "Intro - Veure    Supr - Esborrar    Esc - Tornar", "Supr un altre cop per esborrar-la", "Rànquing", "Carregant el rànquing...", "Encara no hi ha puntuacions", "mirar",
       "Aquest àlies ja és d'un altre jugador", "Intro - Veure la repetició    Esc - Tornar", "Intro - Unir-se    Esc - Tornar",
       "Intro - Mirar    Esc - Tornar", "Intro - Canviar l'àlies    Esc - Tornar", "Carregant el perfil...",
-      "Encara no ha jugat en línia", "Partides: %s  (%s en línia)", "Jugant des del %s", "lloc %s"},
-     {"Has entrat al rànquing en línia! Lloc %s", "Baixant la repetició...", "No s'ha pogut baixar la repetició"}},
+      "Encara no ha jugat en línia", "Partides: %s  (%s en línia)", "Jugant des del %s", "lloc %s", "Assoliments", "%s de %s"},
+     {"Has entrat al rànquing en línia! Lloc %s", "Baixant la repetició...", "No s'ha pogut baixar la repetició"},
+     {"Primera partida", "50 partides", "Partida en línia", "20 en línia", "Fantasma", "Marcians", "Cuc", "Ultraball", "Aventura completa", "100.000 punts", "1.000.000 punts", "Número u"}},
     {"galego",
      {"A túa IP: %s", "Na lista como %s (código %s)", "Conectando co servidor de partidas...",
       "O xogador 2 estase conectando...", "%s estase unindo... %s", "Conectando con %s...",
@@ -142,8 +148,9 @@ const Language kLanguages[] = {
       "Repeticións", "Non hai repeticións gardadas", "Intro - Ver    Supr - Borrar    Esc - Volver", "Supr outra vez para borrala", "Ranking", "Cargando o ranking...", "Aínda non hai puntuacións", "mirar",
       "Ese alcume xa é doutro xogador", "Intro - Ver a repetición    Esc - Volver", "Intro - Unirse    Esc - Volver",
       "Intro - Mirar    Esc - Volver", "Intro - Cambiar o alcume    Esc - Volver", "Cargando o perfil...",
-      "Aínda non xogou en liña", "Partidas: %s  (%s en liña)", "Xogando dende o %s", "posto %s"},
-     {"Entraches no ranking en liña! Posto %s", "Descargando a repetición...", "Non se puido descargar a repetición"}},
+      "Aínda non xogou en liña", "Partidas: %s  (%s en liña)", "Xogando dende o %s", "posto %s", "Logros", "%s de %s"},
+     {"Entraches no ranking en liña! Posto %s", "Descargando a repetición...", "Non se puido descargar a repetición"},
+     {"Primeira partida", "50 partidas", "Partida en liña", "20 en liña", "Pantasma", "Marcianos", "Verme", "Ultraball", "Aventura completa", "100.000 puntos", "1.000.000 puntos", "Número un"}},
     {"portuguese",
      {"O seu IP: %s", "Na lista como %s (código %s)", "Conectando com o servidor de partidas...",
       "O jogador 2 está conectando...", "%s está entrando... %s", "Conectando com %s...",
@@ -167,8 +174,9 @@ const Language kLanguages[] = {
       "Repetições", "Não há repetições salvas", "Enter - Ver    Del - Apagar    Esc - Voltar", "Del de novo para apagar", "Ranking", "Carregando o ranking...", "Ainda não há pontuações", "assistir",
       "Esse apelido já é de outro jogador", "Enter - Ver a repetição    Esc - Voltar", "Enter - Entrar    Esc - Voltar",
       "Enter - Assistir    Esc - Voltar", "Enter - Mudar o apelido    Esc - Voltar", "Carregando o perfil...",
-      "Ainda não jogou online", "Partidas: %s  (%s online)", "Jogando desde %s", "posição %s"},
-     {"Você entrou no ranking online! Posição %s", "Baixando a repetição...", "Não foi possível baixar a repetição"}},
+      "Ainda não jogou online", "Partidas: %s  (%s online)", "Jogando desde %s", "posição %s", "Conquistas", "%s de %s"},
+     {"Você entrou no ranking online! Posição %s", "Baixando a repetição...", "Não foi possível baixar a repetição"},
+     {"Primeira partida", "50 partidas", "Partida online", "20 online", "Fantasma", "Marcianos", "Verme", "Ultraball", "Aventura completa", "100.000 pontos", "1.000.000 pontos", "Número um"}},
     {"italiano",
      {"Il tuo IP: %s", "In lista come %s (codice %s)", "Connessione al server delle partite...",
       "Il giocatore 2 si sta connettendo...", "%s sta entrando... %s", "Connessione a %s...",
@@ -193,8 +201,9 @@ const Language kLanguages[] = {
       "Questo soprannome è già di un altro giocatore", "Invio - Guarda il replay    Esc - Indietro",
       "Invio - Entra    Esc - Indietro", "Invio - Guarda    Esc - Indietro", "Invio - Cambia soprannome    Esc - Indietro",
       "Caricamento del profilo...", "Non ha ancora giocato online", "Partite: %s  (%s online)", "Gioca dal %s",
-      "posizione %s"},
-     {"Sei entrato nella classifica online! Posizione %s", "Download del replay...", "Impossibile scaricare il replay"}},
+      "posizione %s", "Obiettivi", "%s su %s"},
+     {"Sei entrato nella classifica online! Posizione %s", "Download del replay...", "Impossibile scaricare il replay"},
+     {"Prima partita", "50 partite", "Partita online", "20 online", "Fantasma", "Marziani", "Verme", "Ultraball", "Avventura completata", "100.000 punti", "1.000.000 punti", "Numero uno"}},
     {"france",
      {"Ton IP : %s", "Dans la liste comme %s (code %s)", "Connexion au serveur de parties...",
       "Le joueur 2 se connecte...", "%s rejoint la partie... %s", "Connexion à %s...",
@@ -219,8 +228,9 @@ const Language kLanguages[] = {
       "Ce pseudo est déjà celui d'un autre joueur", "Entrée - Voir le replay    Esc - Retour",
       "Entrée - Rejoindre    Esc - Retour", "Entrée - Regarder    Esc - Retour", "Entrée - Changer de pseudo    Esc - Retour",
       "Chargement du profil...", "N'a pas encore joué en ligne", "Parties : %s  (%s en ligne)", "Joue depuis le %s",
-      "place %s"},
-     {"Tu es entré dans le classement en ligne ! Place %s", "Téléchargement du replay...", "Impossible de télécharger le replay"}},
+      "place %s", "Succès", "%s sur %s"},
+     {"Tu es entré dans le classement en ligne ! Place %s", "Téléchargement du replay...", "Impossible de télécharger le replay"},
+     {"Première partie", "50 parties", "Partie en ligne", "20 en ligne", "Fantôme", "Martiens", "Ver", "Ultraball", "Aventure finie", "100 000 points", "1 000 000 points", "Numéro un"}},
 };
 
 const Language& language(const std::string& name) {
@@ -705,6 +715,15 @@ void partida_termina() {
     fx::replay::game_ended(p1_puntos, p2_puntos, mundo + 1, server_of(config), ranked);
 }
 
+fx::Task Int3logro::run() {
+    graph = write_in_map(fnt1, nombre, 4);
+    size = 85;
+    z = -3;  // over the card's panel
+    alpha = ganado ? 255 : 80;
+    while (exists(pantalla) && tarjeta_logros) co_await frame();
+    unload_map(0, graph);
+}
+
 fx::Task Int3pestana::run() {
     graph = write_in_map(fnt1, nombre, 4);
     y = 225;
@@ -752,6 +771,7 @@ fx::Task Int3unirse::run() {
     std::string card_nick, card_country, card_replay;
     fx::net::Game card_game;
     int card_back = 0;  // the card's panel
+    int card_page = 0;  // 0 the profile, 1 the achievements
 
     co_await frame(retraso);
     let_me_alone();
@@ -773,6 +793,8 @@ fx::Task Int3unirse::run() {
     for (;;) {
         seccion_online = seccion;  // the section names follow it, and a replay comes back to it
         tarjeta_online = card != kCardNone;
+        const bool was_logros = tarjeta_logros;
+        tarjeta_logros = card != kCardNone && card_page == 1;
         if (seccion == kSeccionPartidas && frames++ % 300 == 0) fx::net::refresh_games(server_of(config));  // every 5 s
         // The ranking too: a list that did not come is asked for again.
         if (seccion == kSeccionRanking && frames++ % 300 == 0) fx::ranking::refresh(server_of(config), modo_ranking);
@@ -875,7 +897,17 @@ fx::Task Int3unirse::run() {
             std::vector<std::string> lines;
             lines.push_back(country_name(country));
             lines.push_back({});
-            if (!arrived) {
+            const int earned = std::popcount(pf.achievements & ((1u << kAchievements) - 1));
+            const std::string tally = word(W::Achievements) + ":  " + word(W::OfCount, itoa(earned), itoa(kAchievements));
+            if (!known) card_page = 0, tarjeta_logros = 0;
+            if (card_page == 1) {
+                // The achievements, two columns, the ones still to earn see-through.
+                lines = {"<  " + tally};
+                if (!was_logros)
+                    for (int k = 0; k < kAchievements; ++k)
+                        spawn<Int3logro>(k < 6 ? 260 : 540, kCardY + 70 + 30 * (k % 6),
+                                         language(current_language()).achievements[k], (pf.achievements >> k) & 1, id());
+            } else if (!arrived) {
                 lines.push_back(word(W::LoadingProfile));
             } else if (st == fx::ranking::ProfileStatus::Failed) {
                 lines.push_back(word(W::ServerDown));
@@ -894,12 +926,14 @@ fx::Task Int3unirse::run() {
                     lines.push_back({});
                     lines.push_back(word(W::GamesPlayed, itoa(pf.games), itoa(pf.online)));
                     lines.push_back(word(W::PlayingSince, ftime("%d/%m/%Y", static_cast<int>(pf.first))));
+                    lines.push_back(tally + "  >");
                 }
             }
             // The panel takes the widest line, and the name with its flag on top.
             const int title_w = text_width(fnt1, who) + flag_width(country);
             int widest = title_w;
             for (const std::string& line : lines) widest = std::max(widest, text_width(fnt1, line));
+            if (card_page == 1) widest = std::max(widest, 520);  // the two columns
             if (card_back) P(card_back).size_x = std::max(100, (widest + 80) * 100 / 400);
             write_line(texts, 400 - title_w / 2, kCardY, {{{}, country}, {who, {}}}, title_w + 1);
             for (size_t i = 0; i < lines.size(); ++i)
@@ -947,6 +981,13 @@ fx::Task Int3unirse::run() {
         }
 
         if (card != kCardNone) {
+            if (key(_left) || key(_right)) {
+                while (key(_left) || key(_right)) co_await frame();
+                const fx::ranking::Profile& pf = fx::ranking::profile();
+                if (pf.asked == card_nick && fx::ranking::profile_status() == fx::ranking::ProfileStatus::Ready &&
+                    pf.first > 0)
+                    card_page = 1 - card_page;
+            }
             if (key(_esc)) {
                 while (key(_esc)) co_await frame();
                 card = kCardNone;
@@ -1023,6 +1064,7 @@ fx::Task Int3unirse::run() {
             // A player's card: theirs (from a game or a score), or this player's own.
             const auto open_card = [&](int what, const std::string& who, const std::string& country) {
                 card = what;
+                card_page = 0;
                 card_nick = who;
                 card_country = country;
                 card_back = spawn<Grafico>(400, 300, 905, -2, 0, 0);  // over the sections' names

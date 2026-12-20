@@ -38,7 +38,8 @@
 //   PXSERVER 1 PROFILE <nick>               PLAYER <country> <first seen> <last seen> <games> <online games>
 //                                           <seconds> <nick>, BEST <mode> <points> <level> <date> <place>
 //                                           <score id> per mode played (place 0 and id "-": not in the
-//                                           ranking), END  (or ERROR player)
+//                                           ranking), LOGROS <bits> (the achievements), END
+//                                           (or ERROR player)
 // <key> is a player's secret (the game keeps it in online.cfg): the first key
 // to use a nickname keeps it. <country> is two letters (ISO 3166), or empty.
 // Older games leave out the fields from <key> (or <nick>, in SCORE) on.
@@ -186,7 +187,33 @@ struct Player {
     int64_t first = 0, last = 0, seconds = 0;  // seconds played in the games it finished
     int games = 0, online = 0;                  // games finished; online sessions
     Best best[4];                               // by mode (kRankedModes)
+    int tour = 0;                               // the furthest level reached in the adventure
+    uint32_t logros = 0;                        // the achievements earned (kLogro...), for good
 };
+
+// The achievements, as the game's profile card lists them. The adventure's
+// bosses are on levels 5 (the ghost), 10 (the martians), 15 (the worm), 20
+// (Ultraball) and 80 (Maskara, the last one): a game that got past one reached
+// the next level; finishing the adventure reports level 81.
+enum : uint32_t {
+    kLogroFirstGame = 1u << 0, kLogroGames50 = 1u << 1, kLogroFirstOnline = 1u << 2, kLogroOnline20 = 1u << 3,
+    kLogroGhost = 1u << 4, kLogroMartians = 1u << 5, kLogroWorm = 1u << 6, kLogroUltraball = 1u << 7,
+    kLogroTourDone = 1u << 8, kLogroPoints100k = 1u << 9, kLogroPoints1M = 1u << 10, kLogroNumberOne = 1u << 11,
+};
+
+void award(Player& p) {
+    int points = 0;
+    for (const Best& b : p.best) points = std::max(points, b.points);
+    p.tour = std::max(p.tour, p.best[2].level);
+    const std::pair<bool, uint32_t> earned[] = {
+        {p.games >= 1, kLogroFirstGame},   {p.games >= 50, kLogroGames50},     {p.online >= 1, kLogroFirstOnline},
+        {p.online >= 20, kLogroOnline20},  {p.tour >= 6, kLogroGhost},         {p.tour >= 11, kLogroMartians},
+        {p.tour >= 16, kLogroWorm},        {p.tour >= 21, kLogroUltraball},    {p.tour >= 81, kLogroTourDone},
+        {points >= 100000, kLogroPoints100k}, {points >= 1000000, kLogroPoints1M},
+    };
+    for (const auto& [yes, bit] : earned)
+        if (yes) p.logros |= bit;
+}
 std::map<std::string, Player> g_players;          // by key hash
 std::map<std::string, std::string> g_nick_owners;  // folded nickname -> key hash
 fs::path g_ranking_dir;
@@ -235,7 +262,8 @@ void save_players() {
         for (int mode : kRankedModes)
             lines += '\t' + std::to_string(p.best[mode].points) + '\t' + std::to_string(p.best[mode].level) + '\t' +
                      std::to_string(p.best[mode].date);
-        lines += '\t' + p.nick + '\n';
+        // After the nickname (the last field before there were achievements).
+        lines += '\t' + p.nick + '\t' + std::to_string(p.tour) + '\t' + std::to_string(p.logros) + '\n';
     }
     save_table("players.tsv", lines);
 }
@@ -261,6 +289,8 @@ void load_players() {
             b.date = std::atoll(f[9 + 3 * i].c_str());
         }
         p.nick = f[16];
+        if (f.size() >= 19) p.tour = std::atoi(f[17].c_str()), p.logros = static_cast<uint32_t>(std::strtoul(f[18].c_str(), nullptr, 10));
+        award(p);
         if (g_nick_owners.contains(fold(p.nick))) continue;
         g_nick_owners[fold(p.nick)] = p.hash;
         g_players[p.hash] = std::move(p);
@@ -377,6 +407,16 @@ bool tidy_scores() {
     return g_scores.size() != before;
 }
 
+// Whoever is first in a mode has been number one.
+void award_number_one() {
+    std::map<int, bool> seen;
+    for (const Score& sc : g_scores) {
+        if (seen[sc.mode]) continue;
+        seen[sc.mode] = true;
+        if (const auto p = g_players.find(sc.owner); p != g_players.end()) p->second.logros |= kLogroNumberOne;
+    }
+}
+
 // A nickname's scores become its player's when the player takes the nickname.
 void adopt_scores(Player& p) {
     bool adopted = false;
@@ -386,10 +426,13 @@ void adopt_scores(Player& p) {
         adopted = true;
         Best& b = p.best[sc.mode];
         if (sc.points > b.points) b = {sc.points, sc.level, sc.date};
+        if (sc.mode == 2) p.tour = std::max(p.tour, sc.level);
     }
     if (!adopted) return;
     tidy_scores();
     save_index();
+    award(p);
+    award_number_one();
 }
 
 void load_ranking(const fs::path& dir) {
@@ -419,6 +462,7 @@ void load_ranking(const fs::path& dir) {
     in.close();  // (Windows does not replace a file that is open)
     // Scores from before each player was in the ranking once.
     if (tidy_scores()) save_index();
+    award_number_one();
 }
 
 std::string new_score_id() {
@@ -476,6 +520,7 @@ void finish_upload(Client& c) {
         if (other.id == sc.id) break;
         place += other.mode == mode;
     }
+    if (place == 1 && !sc.owner.empty()) award_number_one(), save_players();
     c.link.send_line("RANK " + std::to_string(place));
     note("%s entra al ranking del modo %d en el puesto %d (%d puntos)", c.address.c_str(), mode, place, c.points);
 }
@@ -556,7 +601,7 @@ void greet(Client& c, const std::string& line) {
         }
         // An online game for each of the two players.
         for (const std::string& owner : {host.owner, c.owner})
-            if (const auto p = g_players.find(owner); p != g_players.end()) ++p->second.online;
+            if (const auto p = g_players.find(owner); p != g_players.end()) ++p->second.online, award(p->second);
         if (!host.owner.empty() || !c.owner.empty()) save_players();
         host.peer = &c, c.peer = &host;
         host.state = c.state = Client::State::Paired;
@@ -628,6 +673,8 @@ void greet(Client& c, const std::string& line) {
                 p->seconds += std::clamp(std::atoll(f[9].c_str()), 0LL, 86400LL);
                 Best& b = p->best[mode];
                 if (points > b.points) b = {points, small_number(f[8]), static_cast<int64_t>(std::time(nullptr))};
+                if (mode == 2) p->tour = std::max(p->tour, small_number(f[8]));
+                award(*p);
                 save_players();
                 c.owner = p->hash;
                 group = group_of(c.owner, nick);
@@ -687,6 +734,7 @@ void greet(Client& c, const std::string& line) {
                                  std::to_string(b.level) + "\t" + std::to_string(b.date) + "\t" +
                                  std::to_string(ranked ? place_of(sc) : 0) + "\t" + (ranked ? sc->id : "-"));
             }
+            c.link.send_line("LOGROS\t" + std::to_string(p->logros));
         } else {
             // A nickname nobody took (scores from older games): what the ranking has of it.
             std::string nick;

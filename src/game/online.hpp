@@ -39,6 +39,8 @@ inline int modo_ranking = 1;  // the Ranking section's mode (modo_juego: 1 locur
 inline uint8_t volver_online = 0;
 // A player's card is open on the Online screen (the sections' names hide).
 inline uint8_t tarjeta_online = 0;
+// The card shows the player's achievements (its second page).
+inline uint8_t tarjeta_logros = 0;
 
 // Reads --online=<section>[,<ranking mode>] from the command line (Main).
 void lee_args_online();
@@ -88,6 +90,20 @@ struct Int3unirse : Proc {
 
 // One of the Online screen's section names, bright when it is the one shown.
 // Lives as long as the screen `pantalla`.
+// An achievement's name on the second page of a player's card: see-through
+// until earned. It goes when the page does.
+struct Int3logro : Proc {
+    std::string nombre;
+    bool ganado;
+    int pantalla;
+    Int3logro(int x_, int y_, std::string nombre_, bool ganado_, int pantalla_)
+        : nombre(std::move(nombre_)), ganado(ganado_), pantalla(pantalla_) {
+        x = x_;
+        y = y_;
+    }
+    fx::Task run() override;
+};
+
 struct Int3pestana : Proc {
     int seccion, pantalla;
     std::string nombre;

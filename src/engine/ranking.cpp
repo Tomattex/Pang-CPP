@@ -3,6 +3,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <memory>
 #include <optional>
 
@@ -266,6 +267,7 @@ std::vector<uint8_t> encode_profile(ProfileStatus status, const Profile& p) {
         w.num(static_cast<int32_t>(b.mode)).num(static_cast<int32_t>(b.points)).num(static_cast<int32_t>(b.level));
         w.num(static_cast<int32_t>(b.place)).num(b.date).str(b.id);
     }
+    w.num(p.achievements);  // (last: older journals end before it)
     return w.v;
 }
 
@@ -290,6 +292,7 @@ void decode_profile(const std::vector<uint8_t>& data) {
         b.id = r.str();
         p.best.push_back(std::move(b));
     }
+    if (r.ok && r.pos < data.size()) p.achievements = r.num<uint32_t>();
     if (!r.ok) return;
     g_profile_status = status;
     g_profile = std::move(p);
@@ -322,6 +325,7 @@ void profile_step() {
             q.profile.seconds = std::atoll(f[6].c_str());
             q.profile.nick = f[7];
         }
+        if (f[0] == "LOGROS" && f.size() >= 2) q.profile.achievements = static_cast<uint32_t>(std::strtoul(f[1].c_str(), nullptr, 10));
         if (f[0] == "BEST" && f.size() >= 7 && q.profile.best.size() < 8) {
             Best b;
             b.mode = std::atoi(f[1].c_str());

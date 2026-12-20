@@ -53,6 +53,7 @@ struct Profile {
     int games = 0, online = 0; // games finished; online sessions
     int64_t seconds = 0;
     std::vector<Best> best;
+    uint32_t achievements = 0;  // bits, in the server's order (tools/server.cpp kLogro...)
 };
 enum class ProfileStatus { Idle, Loading, Ready, Unknown, Failed };
 // Asks `server` for `nick`'s profile; profile() has it from a later frame
