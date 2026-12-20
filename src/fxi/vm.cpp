@@ -625,8 +625,10 @@ void Vm::start(const std::vector<std::string>& args) {
     if (dcb_.version < 0x0100) fx::restore_type = fx::dump_type = 1;  // whole frames, as 0.83 drew
     fx::fonts().set_own_palettes(fenix093_ || bennu_);
     const size_t n = std::min<size_t>(args.size(), 32);
+    // In use, like any string a variable holds: otherwise the first expression
+    // that reads one (and lets it go) frees it, and the next one finds it empty.
     for (size_t k = 0; k < n && argv_at; ++k)
-        set_global32(argv_at + static_cast<uint32_t>(4 * k), strings.make(args[k]));
+        set_global32(argv_at + static_cast<uint32_t>(4 * k), strings.make_used(args[k]));
     if (argc_at) set_global32(argc_at, static_cast<int32_t>(n) - 1);
     fx::scheduler().create_as(std::make_unique<Instance>(*this, 0), type_of(0));
 }

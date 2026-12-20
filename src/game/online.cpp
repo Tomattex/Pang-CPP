@@ -580,7 +580,7 @@ std::string online_name(int player, const std::string& otherwise) {
 void setup_online() {
     // Who this player is for the game server, from now on.
     Config config = read_config();
-    if (config.key.empty() && !fx::net::replaying()) {
+    if (config.key.empty() && !fx::net::replaying() && odd(op_guardar)) {  // (not with --nosave)
         static constexpr char kHex[] = "0123456789abcdef";
         std::random_device random;
         for (int i = 0; i < 32; ++i) config.key += kHex[random() % 16];

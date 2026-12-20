@@ -31,6 +31,6 @@ jobs:
           CXX: g++-14
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-          cmake --build build
+          cmake --build build -- -k 0  # every error at once
       - name: Lo que salió
         run: ls -la build/bin

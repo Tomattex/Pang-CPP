@@ -51,7 +51,8 @@ std::FILE* g_log = nullptr;
 
 void log_line(const char* fmt, auto... args) {
     if (!g_log) return;
-    std::fprintf(g_log, fmt, args...);
+    if constexpr (sizeof...(args) == 0) std::fputs(fmt, g_log);
+    else std::fprintf(g_log, fmt, args...);
     std::fputc('\n', g_log);
     std::fflush(g_log);
 }

@@ -126,7 +126,10 @@ pixpang-fxi.exe "versiones\PiX Pang 1.6d\pixpang.dcb" [--window] [--colores16]
 
 - **Comprobado**: con el `pixpang.dcb` original de la 2.0 da los mismos cuadros, píxel a píxel,
   que la 2.0 traducida (intro, menú y 4 minutos de demos). Pantallas de la 1.0 y la 1.6d dan
-  iguales a las de su intérprete original (con `--colores16`).
+  iguales a las de su intérprete original (con `--colores16`). Para repetirlo después de tocar
+  el motor, el intérprete o la traducción: `python tools/regresion.py <carpeta del juego>`
+  corre los dos con la misma semilla y compara 60 capturas (intro, título y demos) sin guardar
+  nada; sale con error si alguna difiere.
 - **`versiones/`**: una carpeta por versión, con su `.dcb` y sus datos (sin los ejecutables
   viejos). Cada una guarda sus opciones y récords en su carpeta (la 2.1, como la original, en
   `%APPDATA%\.PiXJuegos\PiXPang`). Corren las dos demos 0.6 de 2003, 1.0, 1.5, 1.6b, 1.6c,
@@ -162,8 +165,13 @@ pixpang-fxi.exe "versiones\PiX Pang 1.6d\pixpang.dcb" [--window] [--colores16]
   Logo, menú y pantallas de juego dan iguales a sus intérpretes originales, salvo los fondos JPG
   (±1-2 niveles en algunos píxeles: otro decodificador) y unos píxeles casi negros del logo de
   Fénix en la pre-2.1. Sin pantalla táctil (`mod_multi`) ni `exec()`.
+- **`save()` de una lista de cadenas**: Fénix 0.84 guarda solo la primera (medido con el
+  ejecutable original: el `records.dat` de la 1.5, 11 puntajes y 11 nombres, ocupa 48 bytes); el
+  intérprete hace lo mismo, y BennuGD las guarda todas.
 - `FXI_TRACE=1` en el entorno escribe cada llamada al sistema; `FXI_WATCH=PROCESO`, dónde está
-  ese proceso en cada FRAME.
+  ese proceso en cada FRAME. `pixpang-fxi.exe juego.dcb --scan` lista sin correrlo lo que el
+  intérprete trata aparte: funciones con FRAME (quien llama a una tendría que esperarla; sin
+  hacer, porque ninguna versión las tiene), `CLONE` (tampoco) y listas de cadenas.
 
 ## Colores de 16 bits (agregado del port)
 

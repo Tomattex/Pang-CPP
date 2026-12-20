@@ -3,6 +3,7 @@
 // exercised. Exit code 0 = all passed.
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <string>
 #include <vector>
